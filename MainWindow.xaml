@@ -1,0 +1,144 @@
+﻿<Window x:Class="ComicPdfToEpub.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="自炊コミック PDF → 右綴じ ePub3 コンバーター" 
+        Height="680" Width="760"
+        WindowStartupLocation="CenterScreen"
+        Background="#1E1E2E" Foreground="#CDD6F4">
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="135"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 1. 変換設定 ＆ APIキー -->
+        <Border Grid.Row="0" Background="#2A2A3C" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+            <StackPanel>
+                <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
+                        <TextBlock Text="綴じ方向: " VerticalAlignment="Center"/>
+                        <ComboBox x:Name="BindingDirectionCombo" Width="130" SelectedIndex="0">
+                            <ComboBoxItem Content="右綴じ（コミック）" Tag="rtl"/>
+                            <ComboBoxItem Content="左綴じ（横書き本）" Tag="ltr"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,18,4">
+                        <TextBlock Text="DPI: " VerticalAlignment="Center"/>
+                        <ComboBox x:Name="DpiCombo" Width="85" SelectedIndex="1">
+                            <ComboBoxItem Content="150 DPI" Tag="150"/>
+                            <ComboBoxItem Content="200 DPI" Tag="200"/>
+                            <ComboBoxItem Content="300 DPI" Tag="300"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <CheckBox x:Name="TrimMarginCheck" Content="余白カット＆約2mm余白統一" 
+                              IsChecked="True" Foreground="#CDD6F4" VerticalAlignment="Center" Margin="0,2,0,0"/>
+                </WrapPanel>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Gemini APIキー（表紙AIスキャン用・任意）: " VerticalAlignment="Center" Foreground="#A6ADC8"/>
+                    <PasswordBox x:Name="ApiKeyBox" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
+                                 BorderBrush="#45475A" Padding="4,2"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 2. ドラッグ＆ドロップ領域 -->
+        <Border x:Name="DropZone" Grid.Row="1" 
+                Background="#252536" BorderBrush="#89B4FA" BorderThickness="2" CornerRadius="10"
+                AllowDrop="True" DragEnter="DropZone_DragEnter" DragLeave="DropZone_DragLeave" Drop="DropZone_Drop">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="📚 ここに自炊PDFファイルをドラッグ＆ドロップ" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center"/>
+                <TextBlock Text="ドロップ後に表紙をAIスキャンし、下の入力欄に書籍名・著者名・出版社名をセットします（複数ファイル対応）" 
+                           FontSize="11.5" Foreground="#A6ADC8" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 3. 書誌情報編集 ＆ 表紙プレビューパネル -->
+        <Border Grid.Row="2" Background="#2A2A3C" CornerRadius="8" Padding="12" Margin="0,12,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="160"/>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- 待機PDFリスト -->
+                <DockPanel Grid.Column="0" Margin="0,0,12,0">
+                    <TextBlock DockPanel.Dock="Top" Text="待機中PDF一覧" FontSize="12" FontWeight="Bold" Foreground="#89B4FA" Margin="0,0,0,4"/>
+                    <ListBox x:Name="PdfQueueList" Height="150" Background="#181825" Foreground="#CDD6F4" 
+                             BorderBrush="#45475A" DisplayMemberPath="DisplayName"
+                             SelectionChanged="PdfQueueList_SelectionChanged"/>
+                </DockPanel>
+
+                <!-- 表紙サムネイル -->
+                <Border Grid.Column="1" Background="#181825" BorderBrush="#45475A" BorderThickness="1" 
+                        Height="150" Margin="0,18,12,0" VerticalAlignment="Top">
+                    <Image x:Name="CoverPreviewImage" Stretch="Uniform"/>
+                </Border>
+
+                <!-- 書籍名・著者名・出版社名 入力フォーム -->
+                <StackPanel Grid.Column="2" VerticalAlignment="Top">
+                    <TextBlock Text="書誌情報（AI自動入力 / 判別不能時は手動で入力してください）" 
+                               FontSize="12" FontWeight="Bold" Foreground="#89B4FA" Margin="0,0,0,8"/>
+
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="75"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="書籍名:" VerticalAlignment="Center"/>
+                        <TextBox x:Name="TitleInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
+                                 BorderBrush="#45475A" Padding="5,3" TextChanged="MetadataInput_TextChanged"/>
+                    </Grid>
+
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="75"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="著者名:" VerticalAlignment="Center"/>
+                        <TextBox x:Name="AuthorInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
+                                 BorderBrush="#45475A" Padding="5,3" TextChanged="MetadataInput_TextChanged"/>
+                    </Grid>
+
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="75"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="出版社名:" VerticalAlignment="Center"/>
+                        <TextBox x:Name="PublisherInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
+                                 BorderBrush="#45475A" Padding="5,3" TextChanged="MetadataInput_TextChanged"/>
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="ClearQueueButton" Content="リストクリア" Width="90" Height="32" Margin="0,0,10,0"
+                                Background="#45475A" Foreground="#CDD6F4" BorderThickness="0" Click="ClearQueueButton_Click"/>
+                        <Button x:Name="CreateEpubButton" Content="ePub作成" Width="140" Height="32" FontWeight="Bold"
+                                Background="#A6E3A1" Foreground="#11111B" BorderThickness="0" IsEnabled="False"
+                                Click="CreateEpubButton_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 4. プログレスバー -->
+        <ProgressBar x:Name="ConvertProgress" Grid.Row="3" Height="10" Margin="0,0,0,8" 
+                     Background="#2A2A3C" Foreground="#A6E3A1" BorderThickness="0"/>
+
+        <!-- 5. ログ出力 -->
+        <TextBox x:Name="LogBox" Grid.Row="4" IsReadOnly="True" VerticalScrollBarVisibility="Auto"
+                 Background="#181825" Foreground="#A6ADC8" BorderBrush="#313244" Padding="8"
+                 FontFamily="Consolas" FontSize="12" TextWrapping="Wrap"/>
+    </Grid>
+</Window>
