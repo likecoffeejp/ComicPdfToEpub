@@ -1,16 +1,21 @@
-﻿using SkiaSharp;
-using System.Drawing.Imaging;
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SkiaSharp;
 
 namespace ComicPdfToEpub;
 
 public class BookMetadataResult
 {
+    [JsonPropertyName("title_kana")]
+    public string TitleKana { get; set; } = string.Empty;
+
     [JsonPropertyName("author")]
     public string Author { get; set; } = string.Empty;
+
+    [JsonPropertyName("author_kana")]
+    public string AuthorKana { get; set; } = string.Empty;
 
     [JsonPropertyName("publisher")]
     public string Publisher { get; set; } = string.Empty;
@@ -24,10 +29,10 @@ public static class CoverAiAnalyzer
     };
 
     /// <summary>
-    /// 表紙画像をGemini APIに送信し、著者名と出版社名を推測する
+    /// 表紙画像とPDFファイル名をGemini APIに送信し、書籍名(カナ)・著者名・著者名(カナ)・出版社名を推測する
     /// </summary>
     public static async Task<(BookMetadataResult Result, string StatusMessage)> AnalyzeCoverAsync(
-        SKBitmap coverBitmap, string apiKey)
+        SKBitmap coverBitmap, string defaultTitle, string apiKey)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
         {
@@ -44,6 +49,15 @@ public static class CoverAiAnalyzer
 
             string endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={apiKey.Trim()}";
 
+            string promptText =
+                $"この日本の書籍（主にコミック）の表紙画像とファイル名「{defaultTitle}」から、以下の書誌情報を抽出・推測してください。\n" +
+                "1. title_kana: 書籍名の読み仮名（全角カタカナ。巻数や記号は元の表記に合わせるか自然な読みに統一。例: エイリアンストリート 01-02）\n" +
+                "2. author: 著者名（画像から判別できない場合は空文字 \"\"）\n" +
+                "3. author_kana: 著者名の読み仮名（全角カタカナ、スペースなし。例: ナリタミナコ。判別できない場合は空文字 \"\"）\n" +
+                "4. publisher: 出版社名（画像から判別できない場合は空文字 \"\"）\n" +
+                "必ず次のJSON形式のみで出力してください: " +
+                "{\"title_kana\": \"書籍名カナ\", \"author\": \"著者名\", \"author_kana\": \"著者名カナ\", \"publisher\": \"出版社名\"}";
+
             var requestBody = new
             {
                 contents = new[]
@@ -52,12 +66,7 @@ public static class CoverAiAnalyzer
                     {
                         parts = new object[]
                         {
-                            new
-                            {
-                                text = "この日本の書籍（主にコミック）の表紙画像を読み取り、著者名（author）と出版社名（publisher）を抽出してください。" +
-                                       "画像から判別できない項目は推測せず空文字 \"\" にしてください。" +
-                                       "必ず次のJSON形式のみで出力してください: {\"author\": \"著者名\", \"publisher\": \"出版社名\"}"
-                            },
+                            new { text = promptText },
                             new
                             {
                                 inline_data = new
@@ -101,15 +110,23 @@ public static class CoverAiAnalyzer
             }
 
             var parsed = JsonSerializer.Deserialize<BookMetadataResult>(generatedText) ?? new BookMetadataResult();
+            parsed.TitleKana = parsed.TitleKana?.Trim() ?? string.Empty;
             parsed.Author = parsed.Author?.Trim() ?? string.Empty;
+            parsed.AuthorKana = parsed.AuthorKana?.Trim() ?? string.Empty;
             parsed.Publisher = parsed.Publisher?.Trim() ?? string.Empty;
 
-            if (string.IsNullOrEmpty(parsed.Author) && string.IsNullOrEmpty(parsed.Publisher))
+            if (string.IsNullOrEmpty(parsed.TitleKana) &&
+                string.IsNullOrEmpty(parsed.Author) &&
+                string.IsNullOrEmpty(parsed.Publisher))
             {
-                return (parsed, "AIで著者・出版社を判別できませんでした。手動で入力してください。");
+                return (parsed, "AIで書誌情報を判別できませんでした。手動で入力してください。");
             }
 
-            return (parsed, $"AIスキャン完了（著者: {(string.IsNullOrEmpty(parsed.Author) ? "不明" : parsed.Author)} / 出版社: {(string.IsNullOrEmpty(parsed.Publisher) ? "不明" : parsed.Publisher)}）");
+            string authorSummary = string.IsNullOrEmpty(parsed.Author)
+                ? "不明"
+                : $"{parsed.Author}{(string.IsNullOrEmpty(parsed.AuthorKana) ? "" : $" ({parsed.AuthorKana})")}";
+
+            return (parsed, $"AIスキャン完了（書籍カナ: {(string.IsNullOrEmpty(parsed.TitleKana) ? "不明" : parsed.TitleKana)} / 著者: {authorSummary} / 出版社: {(string.IsNullOrEmpty(parsed.Publisher) ? "不明" : parsed.Publisher)}）");
         }
         catch (TaskCanceledException)
         {
@@ -137,11 +154,7 @@ public static class CoverAiAnalyzer
         int newHeight = Math.Max(1, (int)(source.Height * scale));
 
         var resized = new SKBitmap(newWidth, newHeight);
-        var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
-
-        source.ScalePixels(resized, sampling);
-
-//        source.ScalePixels(resized, SKFilterQuality.Medium);
+        source.ScalePixels(resized, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         return resized;
     }
 }

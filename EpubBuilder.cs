@@ -22,7 +22,9 @@ public static class EpubBuilder
         string author,
         string publisher,
         List<EpubPageData> pages,
-        bool isRtl)
+        bool isRtl,
+        string? titleKana = null,
+        string? authorKana = null)
     {
         if (pages == null || pages.Count == 0)
         {
@@ -30,11 +32,22 @@ public static class EpubBuilder
         }
 
         string tempPath = outputPath + ".tmp";
-        string bookId = $"urn:uuid:{Guid.NewGuid()}";
+        string bookUuid = Guid.NewGuid().ToString();
+        string bookId = $"urn:uuid:{bookUuid}";
+
         string escapedTitle = SecurityElement.Escape(title) ?? "Untitled";
+        string escapedTitleKana = SecurityElement.Escape(string.IsNullOrWhiteSpace(titleKana) ? title : titleKana) ?? escapedTitle;
         string escapedAuthor = SecurityElement.Escape(author) ?? string.Empty;
+        string escapedAuthorKana = SecurityElement.Escape(string.IsNullOrWhiteSpace(authorKana) ? author : authorKana) ?? escapedAuthor;
         string escapedPublisher = SecurityElement.Escape(publisher) ?? string.Empty;
+
         string direction = isRtl ? "rtl" : "ltr";
+        string writingMode = isRtl ? "horizontal-rl" : "horizontal-lr";
+        string defaultSpread = isRtl ? "page-spread-right" : "page-spread-left";
+        string svgClass = isRtl ? "rightpage" : "leftpage";
+
+        int origWidth = pages[0].Width;
+        int origHeight = pages[0].Height;
 
         try
         {
@@ -60,152 +73,235 @@ public static class EpubBuilder
                     </container>
                     """);
 
-                // 3. OEBPS/style.css
-                WriteTextEntry(archive, "OEBPS/style.css", """
+                // 3. OEBPS/styles/fixed.css (nodo-epub-maker 1.9 準拠)
+                WriteTextEntry(archive, "OEBPS/styles/fixed.css", """
                     @charset "UTF-8";
-                    html, body {
+
+                    html,
+                    body {
                       margin: 0;
                       padding: 0;
-                      width: 100%;
-                      height: 100%;
-                      background-color: #ffffff;
-                      overflow: hidden;
+                      font-size: 0;
                     }
-                    svg, img {
-                      display: block;
+                    svg {
                       margin: 0;
                       padding: 0;
-                      width: 100%;
-                      height: 100%;
+                    }
+                    svg.rightpage{
+                      padding-left:0px;
+                    }
+                    svg.leftpage{
+                      padding-right:0px;
+                    }
+                    svg.centerpage{
+                      padding-left:0px;
+                      padding-right:0px;
+                    }
+                    div.vertiscrolld img{
+                      height:100%;
+                    }
+                    img.vertiscrolli{
+                      display: block;
                     }
                     """);
 
                 // 4. 画像と各ページのXHTMLを格納
-                var manifestItems = new StringBuilder();
+                var manifestImages = new StringBuilder();
+                var manifestXhtmls = new StringBuilder();
                 var spineItems = new StringBuilder();
-                var navItems = new StringBuilder();
 
                 for (int i = 0; i < pages.Count; i++)
                 {
                     var page = pages[i];
-                    string xhtmlName = $"page_{page.PageNumber:D4}.xhtml";
-                    string imgId = $"img_{page.PageNumber:D4}";
-                    string pageId = $"p_{page.PageNumber:D4}";
+                    string ext = Path.GetExtension(page.FileName);
+                    if (string.IsNullOrEmpty(ext)) ext = ".jpg";
 
-                    var imgEntry = archive.CreateEntry($"OEBPS/images/{page.FileName}", CompressionLevel.NoCompression);
+                    string imageName = $"image-{i:D4}{ext}";
+                    string xhtmlName = $"b_{i:D4}.xhtml";
+                    string imgId = (i == 0) ? "cover" : $"image-{i:D4}";
+                    string pageId = $"b_{i:D4}";
+
+                    var imgEntry = archive.CreateEntry($"OEBPS/images/{imageName}", CompressionLevel.NoCompression);
                     using (var imgStream = imgEntry.Open())
                     {
                         imgStream.Write(page.ImageBytes, 0, page.ImageBytes.Length);
                     }
 
-                    // OEBPS/text/ 配下から OEBPS/images/ と OEBPS/style.css を参照するため ../ を付与
+                    // nodo-epub-maker 1.9 と同一の XHTML 構造
                     string xhtml = $"""
                         <?xml version="1.0" encoding="UTF-8"?>
                         <!DOCTYPE html>
-                        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">
                         <head>
-                          <meta charset="UTF-8"/>
-                          <meta name="viewport" content="width={page.Width}, height={page.Height}"/>
-                          <title>{escapedTitle} - {page.PageNumber}</title>
-                          <link rel="stylesheet" type="text/css" href="../style.css"/>
+                        <meta charset="UTF-8"/>
+                        <title>{escapedTitle}</title>
+                        <link rel="stylesheet" type="text/css" href="../styles/fixed.css"/>
+                        <meta name="viewport" content="width={page.Width}, height={page.Height}"/>
                         </head>
                         <body>
-                          <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-                               version="1.1" width="100%" height="100%" viewBox="0 0 {page.Width} {page.Height}">
-                            <image width="{page.Width}" height="{page.Height}" href="../images/{page.FileName}" xlink:href="../images/{page.FileName}"/>
-                          </svg>
+                        <div id="top">
+                        <svg class="{svgClass}" xmlns="http://www.w3.org/2000/svg" version="1.1"
+                         xmlns:xlink="http://www.w3.org/1999/xlink"
+                         width="100%" height="100%" viewBox="0 0 {page.Width} {page.Height}">
+                        <image width="{page.Width}" height="{page.Height}" xlink:href="../images/{imageName}"/>
+                        </svg>
+                        </div>
                         </body>
                         </html>
                         """;
                     WriteTextEntry(archive, $"OEBPS/text/{xhtmlName}", xhtml);
 
-                    // 1ページ目(i == 0)に直接 cover-image プロパティを付与し、重複登録を防止
-                    string imgProps = (i == 0) ? """ properties="cover-image" """.TrimEnd() : "";
-                    manifestItems.AppendLine($"""    <item id="{imgId}" href="images/{page.FileName}" media-type="image/jpeg"{imgProps}/>""");
-                    manifestItems.AppendLine($"""    <item id="{pageId}" href="text/{xhtmlName}" media-type="application/xhtml+xml" properties="svg"/>""");
-
-                    string spreadProp;
+                    string mediaType = ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
                     if (i == 0)
                     {
-                        spreadProp = isRtl ? "rendition:page-spread-left" : "rendition:page-spread-right";
+                        manifestImages.AppendLine($"""<item id="cover" href="images/{imageName}" properties="cover-image" media-type="{mediaType}" />""");
                     }
                     else
                     {
-                        bool isEvenIndex = (i % 2 == 1);
-                        if (isRtl)
-                            spreadProp = isEvenIndex ? "rendition:page-spread-right" : "rendition:page-spread-left";
-                        else
-                            spreadProp = isEvenIndex ? "rendition:page-spread-left" : "rendition:page-spread-right";
+                        manifestImages.AppendLine($"""<item id="{imgId}" href="images/{imageName}" media-type="{mediaType}" />""");
                     }
 
-                    spineItems.AppendLine($"""    <itemref idref="{pageId}" properties="{spreadProp}"/>""");
-
-                    if (i == 0)
-                    {
-                        navItems.AppendLine($"""      <li><a href="text/{xhtmlName}">表紙</a></li>""");
-                    }
+                    manifestXhtmls.AppendLine($"""<item id="{pageId}" href="text/{xhtmlName}" properties="svg" media-type="application/xhtml+xml" />""");
+                    spineItems.AppendLine($"""<itemref idref="{pageId}" properties="{defaultSpread}"/>""");
                 }
 
-                // 5. OEBPS/nav.xhtml
-                string navXhtml = $"""
+                // 5. OEBPS/toc.xhtml (EPUB3 ナビゲーション)
+                string tocXhtml = $"""
                     <?xml version="1.0" encoding="UTF-8"?>
                     <!DOCTYPE html>
-                    <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                    <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">
                     <head>
                       <meta charset="UTF-8"/>
-                      <title>目次</title>
+                      <title>{escapedTitle}</title>
                     </head>
                     <body>
                       <nav epub:type="toc" id="toc">
                         <h1>目次</h1>
                         <ol>
-                    {navItems}    </ol>
+                          <li><a href="text/b_0000.xhtml">表紙</a></li>
+                        </ol>
+                      </nav>
+                      <nav epub:type="landmarks" hidden="">
+                        <ol>
+                          <li><a epub:type="cover" href="text/b_0000.xhtml">表紙</a></li>
+                        </ol>
                       </nav>
                     </body>
                     </html>
                     """;
-                WriteTextEntry(archive, "OEBPS/nav.xhtml", navXhtml);
+                WriteTextEntry(archive, "OEBPS/toc.xhtml", tocXhtml);
 
-                // 6. OEBPS/content.opf（著者名・出版社名を反映）
-                string authorTag = string.IsNullOrWhiteSpace(escapedAuthor)
+                // 6. OEBPS/toc.ncx (EPUB2 互換目次)
+                string tocNcx = $"""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+                      <head>
+                        <meta name="dtb:uid" content="{bookId}"/>
+                        <meta name="dtb:depth" content="1"/>
+                        <meta name="dtb:totalPageCount" content="0"/>
+                        <meta name="dtb:maxPageNumber" content="0"/>
+                      </head>
+                      <docTitle>
+                        <text>{escapedTitle}</text>
+                      </docTitle>
+                      <navMap>
+                        <navPoint id="navPoint-1" playOrder="1">
+                          <navLabel>
+                            <text>表紙</text>
+                          </navLabel>
+                          <content src="text/b_0000.xhtml"/>
+                        </navPoint>
+                      </navMap>
+                    </ncx>
+                    """;
+                WriteTextEntry(archive, "OEBPS/toc.ncx", tocNcx);
+
+                // 7. OEBPS/content.opf (nodo-epub-maker 1.9 準拠メタデータ・構成)
+                string authorBlock = string.IsNullOrWhiteSpace(escapedAuthor)
                     ? string.Empty
-                    : $"\n    <dc:creator>{escapedAuthor}</dc:creator>";
-                string publisherTag = string.IsNullOrWhiteSpace(escapedPublisher)
+                    : $"""
+                      <!-- AUTHOR -->
+                      <dc:creator id="creator1">{escapedAuthor}</dc:creator>
+                      <meta refines="#creator1" property="role" scheme="marc:relators">aut</meta>
+                      <meta refines="#creator1" property="file-as">{escapedAuthorKana}</meta>
+                      <meta refines="#creator1" property="alternate-script" xml:lang="ja-kana-jp">{escapedAuthorKana}</meta>
+                      <meta refines="#creator1" property="display-seq">1</meta>
+                      """;
+
+                string publisherBlock = string.IsNullOrWhiteSpace(escapedPublisher)
                     ? string.Empty
-                    : $"\n    <dc:publisher>{escapedPublisher}</dc:publisher>";
+                    : $"""
+                      <!-- PUBLISHER -->
+                      <dc:publisher>{escapedPublisher}</dc:publisher>
+                      """;
 
                 string modifiedDate = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
                 string contentOpf = $"""
                     <?xml version="1.0" encoding="UTF-8"?>
-                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookId" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
-                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                        <dc:identifier id="BookId">{bookId}</dc:identifier>
-                        <dc:title>{escapedTitle}</dc:title>{authorTag}{publisherTag}
-                        <dc:language>ja</dc:language>
-                        <meta property="dcterms:modified">{modifiedDate}</meta>
-                        <meta property="rendition:layout">pre-paginated</meta>
-                        <meta property="rendition:orientation">auto</meta>
-                        <meta property="rendition:spread">landscape</meta>
-                      </metadata>
-                      <manifest>
-                        <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-                        <item id="css" href="style.css" media-type="text/css"/>
-                    {manifestItems}  </manifest>
-                      <spine page-progression-direction="{direction}">
-                    {spineItems}  </spine>
+                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0" xml:lang="ja" unique-identifier="pub-id" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
+                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <!-- TITLE -->
+                    <dc:title id="title">{escapedTitle}</dc:title>
+                    <meta refines="#title" property="file-as">{escapedTitleKana}</meta>
+                    {authorBlock}
+                    {publisherBlock}
+                    <!-- LANGUAGE -->
+                    <dc:language>ja</dc:language>
+
+                    <!-- FILE ID -->
+                    <dc:identifier id="pub-id">{bookId}</dc:identifier>
+
+                    <!-- MODIFIED DATE -->
+                    <meta property="dcterms:modified">{modifiedDate}</meta>
+                    <dc:date>{modifiedDate}</dc:date>
+
+                    <!-- Fixed-Layout Documents -->
+                    <meta property="rendition:layout">pre-paginated</meta>
+                    <meta property="rendition:spread">landscape</meta>
+                    <meta name="fixed-layout" content="true" />
+                    <meta name="orientation-lock" content="none" />
+                    <meta name="primary-writing-mode" content="{writingMode}" />
+                    <meta name="book-type" content="comic" />
+
+                    <meta name="original-resolution" content="{origWidth}x{origHeight}" />
+                    <meta name="SpineColor" content="#ffffff" />
+
+                    <!-- etc. -->
+                    <meta name="cover" content="cover" />
+                    <dc:type>comic</dc:type>
+                    </metadata>
+
+                    <manifest>
+                    <!-- navigation -->
+                    <item media-type="application/xhtml+xml" id="toc" href="toc.xhtml" properties="nav" />
+                    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml" />
+                    <!-- style -->
+                    <item media-type="text/css" id="style-fixed-layout-jp" href="styles/fixed.css"/>
+
+                    <!-- image -->
+                    {manifestImages}
+                    <!-- xhtml -->
+                    {manifestXhtmls}
+                    </manifest>
+
+                    <spine page-progression-direction="{direction}" toc="ncx">
+                    {spineItems}
+                    </spine>
+                        <guide>
+                            <reference type="cover" title="Cover" href="text/b_0000.xhtml" />
+                        </guide>
                     </package>
                     """;
                 WriteTextEntry(archive, "OEBPS/content.opf", contentOpf);
             }
 
-            // 正常完了後に本番ファイルへ置き換え
             File.Move(tempPath, outputPath, overwrite: true);
         }
         catch
         {
             if (File.Exists(tempPath))
             {
-                try { File.Delete(tempPath); } catch { /* クリーンアップ時の二次例外は無視 */ }
+                try { File.Delete(tempPath); } catch { }
             }
             throw;
         }

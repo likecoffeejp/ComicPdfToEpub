@@ -14,7 +14,9 @@ public class PendingPdfItem
     public string PdfPath { get; set; } = string.Empty;
     public string DisplayName => Path.GetFileName(PdfPath);
     public string Title { get; set; } = string.Empty;
+    public string TitleKana { get; set; } = string.Empty;
     public string Author { get; set; } = string.Empty;
+    public string AuthorKana { get; set; } = string.Empty;
     public string Publisher { get; set; } = string.Empty;
     public BitmapImage? CoverPreview { get; set; }
 }
@@ -131,16 +133,18 @@ public partial class MainWindow : Window
 
             BitmapImage previewImage = ConvertToBitmapImage(coverBitmap);
 
-            // AIによる表紙スキャン（著者名・出版社名の推測）
+            // AIによる表紙スキャン（書籍名カナ・著者名・著者名カナ・出版社名の推測）
             Log($"表紙をAIスキャン中: {fileName}");
-            var (aiMeta, statusMsg) = await CoverAiAnalyzer.AnalyzeCoverAsync(coverBitmap, apiKey);
+            var (aiMeta, statusMsg) = await CoverAiAnalyzer.AnalyzeCoverAsync(coverBitmap, defaultTitle, apiKey);
             Log($"  {statusMsg}");
 
             var item = new PendingPdfItem
             {
                 PdfPath = pdfPath,
-                Title = defaultTitle, // 書籍名はPDFファイル名を基本として設定
+                Title = defaultTitle,
+                TitleKana = aiMeta.TitleKana,
                 Author = aiMeta.Author,
+                AuthorKana = aiMeta.AuthorKana,
                 Publisher = aiMeta.Publisher,
                 CoverPreview = previewImage
             };
@@ -171,7 +175,9 @@ public partial class MainWindow : Window
 
         _isUpdatingUi = true;
         TitleInput.Text = item.Title;
+        TitleKanaInput.Text = item.TitleKana;
         AuthorInput.Text = item.Author;
+        AuthorKanaInput.Text = item.AuthorKana;
         PublisherInput.Text = item.Publisher;
         CoverPreviewImage.Source = item.CoverPreview;
         _isUpdatingUi = false;
@@ -182,7 +188,9 @@ public partial class MainWindow : Window
         if (_isUpdatingUi || PdfQueueList.SelectedItem is not PendingPdfItem item) return;
 
         item.Title = TitleInput.Text;
+        item.TitleKana = TitleKanaInput.Text;
         item.Author = AuthorInput.Text;
+        item.AuthorKana = AuthorKanaInput.Text;
         item.Publisher = PublisherInput.Text;
     }
 
@@ -193,7 +201,9 @@ public partial class MainWindow : Window
         _pendingItems.Clear();
         _isUpdatingUi = true;
         TitleInput.Text = string.Empty;
+        TitleKanaInput.Text = string.Empty;
         AuthorInput.Text = string.Empty;
+        AuthorKanaInput.Text = string.Empty;
         PublisherInput.Text = string.Empty;
         CoverPreviewImage.Source = null;
         _isUpdatingUi = false;
@@ -326,7 +336,9 @@ public partial class MainWindow : Window
                     item.Author.Trim(),
                     item.Publisher.Trim(),
                     pagesData,
-                    isRtl);
+                    isRtl,
+                    item.TitleKana.Trim(),
+                    item.AuthorKana.Trim());
             });
 
             Log($"出力完了: {outputEpubPath}");
