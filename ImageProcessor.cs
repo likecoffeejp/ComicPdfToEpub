@@ -5,9 +5,9 @@ namespace ComicPdfToEpub;
 public static class ImageProcessor
 {
     /// <summary>
-    /// 外周の白余白を自動クロップし、上下左右に約2mm相当（高さの約1.14%）の均一余白を付与する
+    /// 外周の白余白を自動クロップし、デフォルト余白0mm（余白なし）で切り出す
     /// </summary>
-    public static SKBitmap TrimAndAdd2mmMargin(SKBitmap source)
+    public static SKBitmap TrimAndAdd2mmMargin(SKBitmap source, double marginRatio = 0.0)
     {
         int width = source.Width;
         int height = source.Height;
@@ -63,8 +63,8 @@ public static class ImageProcessor
         int cropWidth = right - left + 1;
         int cropHeight = bottom - top + 1;
 
-        // 新書判コミック(高さ176mm)における2mmの比率 = 2 / 176 ≒ 0.01136 (約1.14%)
-        int marginPx = Math.Max(4, (int)Math.Round(cropHeight * 0.0114));
+        // デフォルト余白は 0mm（marginRatio = 0.0 の場合は 0px）
+        int marginPx = marginRatio > 0.0 ? (int)Math.Round(cropHeight * marginRatio) : 0;
 
         int finalWidth = cropWidth + (marginPx * 2);
         int finalHeight = cropHeight + (marginPx * 2);

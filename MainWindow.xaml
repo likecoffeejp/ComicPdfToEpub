@@ -36,7 +36,7 @@
                         </ComboBox>
                     </StackPanel>
 
-                    <CheckBox x:Name="TrimMarginCheck" Content="余白カット＆約2mm余白統一" 
+                    <CheckBox x:Name="TrimMarginCheck" Content="スキャン余白を自動カット（余白0mm）" 
                               IsChecked="True" Foreground="#CDD6F4" VerticalAlignment="Center" Margin="0,2,0,0"/>
                 </WrapPanel>
 

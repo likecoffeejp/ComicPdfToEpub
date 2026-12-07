@@ -18,6 +18,8 @@ public class PendingPdfItem
     public string Author { get; set; } = string.Empty;
     public string AuthorKana { get; set; } = string.Empty;
     public string Publisher { get; set; } = string.Empty;
+    public bool IsAuthorAiDetected { get; set; }
+    public bool IsPublisherAiDetected { get; set; }
     public BitmapImage? CoverPreview { get; set; }
 }
 
@@ -95,7 +97,8 @@ public partial class MainWindow : Window
 
             if (_pendingItems.Count > 0)
             {
-                PdfQueueList.SelectedIndex = _pendingItems.Count - 1;
+                // 複数ドロップ時は1冊目を選択して確認・入力しやすくする
+                PdfQueueList.SelectedIndex = 0;
                 CreateEpubButton.IsEnabled = true;
                 Log("書誌情報を確認・必要に応じて入力し、「ePub作成」ボタンを押してください。");
             }
@@ -133,23 +136,53 @@ public partial class MainWindow : Window
 
             BitmapImage previewImage = ConvertToBitmapImage(coverBitmap);
 
+            // 現在保持されている著者名・出版社名（1冊目作成後の連続作成時や複数ドロップ時の引き継ぎ用）
+            string retainedAuthor = AuthorInput.Text.Trim();
+            string retainedAuthorKana = AuthorKanaInput.Text.Trim();
+            string retainedPublisher = PublisherInput.Text.Trim();
+
             // AIによる表紙スキャン（書籍名カナ・著者名・著者名カナ・出版社名の推測）
             Log($"表紙をAIスキャン中: {fileName}");
             var (aiMeta, statusMsg) = await CoverAiAnalyzer.AnalyzeCoverAsync(coverBitmap, defaultTitle, apiKey);
             Log($"  {statusMsg}");
+
+            bool authorDetected = !string.IsNullOrWhiteSpace(aiMeta.Author);
+            bool publisherDetected = !string.IsNullOrWhiteSpace(aiMeta.Publisher);
+
+            // AIで判別できた場合はAI結果を採用、判別できなかった場合は保持している値を引き継ぐ
+            string resolvedAuthor = authorDetected ? aiMeta.Author : retainedAuthor;
+            string resolvedAuthorKana = !string.IsNullOrWhiteSpace(aiMeta.AuthorKana)
+                ? aiMeta.AuthorKana
+                : (authorDetected ? string.Empty : retainedAuthorKana);
+            string resolvedPublisher = publisherDetected ? aiMeta.Publisher : retainedPublisher;
 
             var item = new PendingPdfItem
             {
                 PdfPath = pdfPath,
                 Title = defaultTitle,
                 TitleKana = aiMeta.TitleKana,
-                Author = aiMeta.Author,
-                AuthorKana = aiMeta.AuthorKana,
-                Publisher = aiMeta.Publisher,
+                Author = resolvedAuthor,
+                AuthorKana = resolvedAuthorKana,
+                Publisher = resolvedPublisher,
+                IsAuthorAiDetected = authorDetected,
+                IsPublisherAiDetected = publisherDetected,
                 CoverPreview = previewImage
             };
 
             _pendingItems.Add(item);
+
+            // 1冊目でAIが判別できた場合、UI欄も更新して以降の巻のデフォルト値として保持する
+            _isUpdatingUi = true;
+            if (authorDetected)
+            {
+                AuthorInput.Text = resolvedAuthor;
+                AuthorKanaInput.Text = resolvedAuthorKana;
+            }
+            if (publisherDetected)
+            {
+                PublisherInput.Text = resolvedPublisher;
+            }
+            _isUpdatingUi = false;
         }
         catch (UnauthorizedAccessException)
         {
@@ -176,9 +209,37 @@ public partial class MainWindow : Window
         _isUpdatingUi = true;
         TitleInput.Text = item.Title;
         TitleKanaInput.Text = item.TitleKana;
-        AuthorInput.Text = item.Author;
-        AuthorKanaInput.Text = item.AuthorKana;
-        PublisherInput.Text = item.Publisher;
+
+        // 選択したアイテムに値がある場合はそれを表示し、AI判別不能で未設定の場合は現在の入力欄の値を引き継ぐ
+        if (!string.IsNullOrWhiteSpace(item.Author))
+        {
+            AuthorInput.Text = item.Author;
+            AuthorKanaInput.Text = item.AuthorKana;
+        }
+        else if (!string.IsNullOrWhiteSpace(AuthorInput.Text))
+        {
+            item.Author = AuthorInput.Text.Trim();
+            item.AuthorKana = AuthorKanaInput.Text.Trim();
+        }
+        else
+        {
+            AuthorInput.Text = string.Empty;
+            AuthorKanaInput.Text = string.Empty;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.Publisher))
+        {
+            PublisherInput.Text = item.Publisher;
+        }
+        else if (!string.IsNullOrWhiteSpace(PublisherInput.Text))
+        {
+            item.Publisher = PublisherInput.Text.Trim();
+        }
+        else
+        {
+            PublisherInput.Text = string.Empty;
+        }
+
         CoverPreviewImage.Source = item.CoverPreview;
         _isUpdatingUi = false;
     }
@@ -192,6 +253,22 @@ public partial class MainWindow : Window
         item.Author = AuthorInput.Text;
         item.AuthorKana = AuthorKanaInput.Text;
         item.Publisher = PublisherInput.Text;
+
+        // AI判別できなかった（未設定の）2冊目以降の待機アイテムにも、入力した著者名・出版社名を自動引き継ぎする
+        foreach (var other in _pendingItems)
+        {
+            if (ReferenceEquals(other, item)) continue;
+
+            if (!other.IsAuthorAiDetected)
+            {
+                other.Author = item.Author;
+                other.AuthorKana = item.AuthorKana;
+            }
+            if (!other.IsPublisherAiDetected)
+            {
+                other.Publisher = item.Publisher;
+            }
+        }
     }
 
     private void ClearQueueButton_Click(object sender, RoutedEventArgs e)
@@ -208,7 +285,7 @@ public partial class MainWindow : Window
         CoverPreviewImage.Source = null;
         _isUpdatingUi = false;
         CreateEpubButton.IsEnabled = false;
-        Log("待機リストをクリアしました。");
+        Log("待機リストおよび入力欄をすべてクリアしました。");
     }
 
     private async void CreateEpubButton_Click(object sender, RoutedEventArgs e)
@@ -236,14 +313,33 @@ public partial class MainWindow : Window
         var itemsToConvert = _pendingItems.ToList();
         int successCount = 0;
 
+        // 2冊目以降の連続作成用に、現在の著者名・出版社名を保持
+        string lastAuthor = AuthorInput.Text.Trim();
+        string lastAuthorKana = AuthorKanaInput.Text.Trim();
+        string lastPublisher = PublisherInput.Text.Trim();
+
         try
         {
             foreach (var item in itemsToConvert)
             {
+                // アイテム側の著者名・出版社名が空の場合、保持している値を補完してePub作成に使用
+                if (string.IsNullOrWhiteSpace(item.Author) && !string.IsNullOrWhiteSpace(lastAuthor))
+                {
+                    item.Author = lastAuthor;
+                    item.AuthorKana = lastAuthorKana;
+                }
+                if (string.IsNullOrWhiteSpace(item.Publisher) && !string.IsNullOrWhiteSpace(lastPublisher))
+                {
+                    item.Publisher = lastPublisher;
+                }
+
                 bool ok = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin);
                 if (ok)
                 {
                     successCount++;
+                    lastAuthor = item.Author;
+                    lastAuthorKana = item.AuthorKana;
+                    lastPublisher = item.Publisher;
                     _pendingItems.Remove(item);
                 }
             }
@@ -253,6 +349,14 @@ public partial class MainWindow : Window
             {
                 CreateEpubButton.IsEnabled = false;
                 CoverPreviewImage.Source = null;
+                _isUpdatingUi = true;
+                TitleInput.Text = string.Empty;
+                TitleKanaInput.Text = string.Empty;
+                // 次のPDFを連続ドロップした際に引き継げるよう、著者名・出版社名は保持する
+                AuthorInput.Text = lastAuthor;
+                AuthorKanaInput.Text = lastAuthorKana;
+                PublisherInput.Text = lastPublisher;
+                _isUpdatingUi = false;
             }
         }
         finally
