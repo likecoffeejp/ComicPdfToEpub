@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,8 +15,11 @@ using SkiaSharp;
 
 namespace ComicPdfToEpub;
 
-public class PendingPdfItem
+public class PendingPdfItem : INotifyPropertyChanged
 {
+    private string _epubSizeText = string.Empty;
+    private bool _isConverted;
+
     public string PdfPath { get; set; } = string.Empty;
     public string DisplayName => Path.GetFileName(PdfPath);
     public string Title { get; set; } = string.Empty;
@@ -24,6 +28,39 @@ public class PendingPdfItem
     public string AuthorKana { get; set; } = string.Empty;
     public string Publisher { get; set; } = string.Empty;
     public BitmapImage? CoverPreview { get; set; }
+
+    public bool IsConverted
+    {
+        get => _isConverted;
+        set
+        {
+            if (_isConverted != value)
+            {
+                _isConverted = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public string EpubSizeText
+    {
+        get => _epubSizeText;
+        set
+        {
+            if (_epubSizeText != value)
+            {
+                _epubSizeText = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
 }
 
 public class AppUserSettings
@@ -202,14 +239,24 @@ public partial class MainWindow : Window
 
         try
         {
+            int firstNewIndex = _pendingItems.Count;
+
             foreach (var pdfPath in pdfFiles)
             {
                 await LoadPdfAsync(pdfPath);
             }
 
-            if (_pendingItems.Count > 0)
+            if (_pendingItems.Count > firstNewIndex)
+            {
+                PdfQueueList.SelectedIndex = firstNewIndex;
+            }
+            else if (_pendingItems.Count > 0 && PdfQueueList.SelectedIndex < 0)
             {
                 PdfQueueList.SelectedIndex = 0;
+            }
+
+            if (_pendingItems.Any(i => !i.IsConverted))
+            {
                 CreateEpubButton.IsEnabled = true;
                 Log("書誌情報を確認・入力し、「ePub作成」ボタンを押してください。");
             }
@@ -365,10 +412,10 @@ public partial class MainWindow : Window
         item.AuthorKana = AuthorKanaInput.Text;
         item.Publisher = PublisherInput.Text;
 
-        // 2冊目以降の待機アイテムにも、入力した著者名・出版社名を自動引き継ぎする
+        // 未変換の2冊目以降の待機アイテムにも、入力した著者名・出版社名を自動引き継ぎする
         foreach (var other in _pendingItems)
         {
-            if (ReferenceEquals(other, item)) continue;
+            if (ReferenceEquals(other, item) || other.IsConverted) continue;
 
             other.Author = item.Author;
             other.AuthorKana = item.AuthorKana;
@@ -390,15 +437,18 @@ public partial class MainWindow : Window
         CoverPreviewImage.Source = null;
         _isUpdatingUi = false;
         CreateEpubButton.IsEnabled = false;
-        Log("待機リストおよび入力欄をすべてクリアしました。");
+        Log("書籍リストおよび入力欄をすべてクリアしました。");
     }
 
     private async void CreateEpubButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isProcessing || _pendingItems.Count == 0) return;
+        if (_isProcessing) return;
+
+        var itemsToConvert = _pendingItems.Where(i => !i.IsConverted).ToList();
+        if (itemsToConvert.Count == 0) return;
 
         // 書籍名が空欄の項目があるかチェック
-        foreach (var item in _pendingItems)
+        foreach (var item in itemsToConvert)
         {
             if (string.IsNullOrWhiteSpace(item.Title))
             {
@@ -429,7 +479,6 @@ public partial class MainWindow : Window
         // 新書判コミック(高さ176mm)基準の余白比率を算出
         double marginRatio = marginMm / 176.0;
 
-        var itemsToConvert = _pendingItems.ToList();
         int successCount = 0;
 
         // 2冊目以降の連続作成用に、現在の著者名・出版社名を保持
@@ -451,31 +500,28 @@ public partial class MainWindow : Window
                     item.Publisher = lastPublisher;
                 }
 
-                bool ok = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin, marginRatio, marginMm);
-                if (ok)
+                long? createdBytes = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin, marginRatio, marginMm);
+                if (createdBytes.HasValue)
                 {
                     successCount++;
                     lastAuthor = item.Author;
                     lastAuthorKana = item.AuthorKana;
                     lastPublisher = item.Publisher;
-                    _pendingItems.Remove(item);
+
+                    double sizeMb = createdBytes.Value / (1024.0 * 1024.0);
+                    item.EpubSizeText = $"{sizeMb:0.00} MB";
+                    item.IsConverted = true;
                 }
             }
 
             Log($"変換処理終了: {successCount} / {itemsToConvert.Count} 件成功");
-            if (_pendingItems.Count == 0)
-            {
-                CreateEpubButton.IsEnabled = false;
-                CoverPreviewImage.Source = null;
-                _isUpdatingUi = true;
-                TitleInput.Text = string.Empty;
-                TitleKanaInput.Text = string.Empty;
-                // 次のPDFを連続ドロップした際に引き継げるよう、著者名・出版社名は保持する
-                AuthorInput.Text = lastAuthor;
-                AuthorKanaInput.Text = lastAuthorKana;
-                PublisherInput.Text = lastPublisher;
-                _isUpdatingUi = false;
-            }
+
+            // 次のPDFを連続ドロップした際に引き継げるよう、著者名・出版社名は保持する
+            _isUpdatingUi = true;
+            AuthorInput.Text = lastAuthor;
+            AuthorKanaInput.Text = lastAuthorKana;
+            PublisherInput.Text = lastPublisher;
+            _isUpdatingUi = false;
         }
         finally
         {
@@ -484,7 +530,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> ConvertSinglePdfToEpubAsync(PendingPdfItem item, bool isRtl, int dpi, bool trimMargin, double marginRatio, double marginMm)
+    private async Task<long?> ConvertSinglePdfToEpubAsync(PendingPdfItem item, bool isRtl, int dpi, bool trimMargin, double marginRatio, double marginMm)
     {
         string outputDir = Path.GetDirectoryName(item.PdfPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
         string safeFileName = SanitizeFileName(item.Title);
@@ -564,20 +610,22 @@ public partial class MainWindow : Window
                     item.AuthorKana.Trim());
             });
 
-            Log($"出力完了: {outputEpubPath}");
-            return true;
+            long fileSizeBytes = new FileInfo(outputEpubPath).Length;
+            double fileSizeMb = fileSizeBytes / (1024.0 * 1024.0);
+            Log($"出力完了: {outputEpubPath} ({fileSizeMb:0.00} MB)");
+            return fileSizeBytes;
         }
         catch (IOException ex)
         {
             Log($"[エラー] ファイル書き込み失敗（出力先ePubが別アプリで開かれている可能性があります）: {ex.Message}");
             MessageBox.Show($"ファイル書き込みエラー:\n{ex.Message}\n\n出力先のePubファイルが開かれていないか確認してください。", "書き込みエラー", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
+            return null;
         }
         catch (Exception ex)
         {
             Log($"[エラー] 変換失敗 ({item.DisplayName}): {ex.Message}");
             MessageBox.Show($"「{item.DisplayName}」の変換中にエラーが発生しました:\n{ex.Message}", "変換エラー", MessageBoxButton.OK, MessageBoxImage.Error);
-            return false;
+            return null;
         }
     }
 
@@ -585,7 +633,7 @@ public partial class MainWindow : Window
     {
         _isProcessing = isBusy;
         DropZone.AllowDrop = !isBusy;
-        CreateEpubButton.IsEnabled = !isBusy && _pendingItems.Count > 0;
+        CreateEpubButton.IsEnabled = !isBusy && _pendingItems.Any(i => !i.IsConverted);
         ClearQueueButton.IsEnabled = !isBusy;
     }
 
