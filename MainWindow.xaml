@@ -80,12 +80,14 @@
                              SelectionChanged="PdfQueueList_SelectionChanged"/>
                 </DockPanel>
 
-                <!-- 表紙サムネイル -->
+                <!-- 表紙サムネイル（ダブルクリックで既定の画像アプリを起動） -->
                 <Border Grid.Column="1" Background="#181825" BorderBrush="#45475A" BorderThickness="1" 
-                        Height="185" Margin="0,18,12,0" VerticalAlignment="Top">
+                        Height="185" Margin="0,18,12,0" VerticalAlignment="Top"
+                        Cursor="Hand" ToolTip="ダブルクリックで画像を拡大表示"
+                        MouseLeftButtonDown="CoverPreviewBorder_MouseLeftButtonDown">
                     <Image x:Name="CoverPreviewImage" Stretch="Uniform"/>
                 </Border>
-
+                
                 <!-- 書籍名・読み仮名・著者名・出版社名 入力フォーム -->
                 <StackPanel Grid.Column="2" VerticalAlignment="Top">
                     <TextBlock Text="書誌情報（AI自動入力 / 判別不能時や読み仮名は手動で入力してください）" 

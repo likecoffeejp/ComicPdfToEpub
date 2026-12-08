@@ -1,7 +1,9 @@
 ﻿using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PDFtoImage;
@@ -97,7 +99,6 @@ public partial class MainWindow : Window
 
             if (_pendingItems.Count > 0)
             {
-                // 複数ドロップ時は1冊目を選択して確認・入力しやすくする
                 PdfQueueList.SelectedIndex = 0;
                 CreateEpubButton.IsEnabled = true;
                 Log("書誌情報を確認・必要に応じて入力し、「ePub作成」ボタンを押してください。");
@@ -117,7 +118,7 @@ public partial class MainWindow : Window
 
         try
         {
-            // 表紙（1ページ目）を低負荷DPIで抽出
+            // 表紙（1ページ目）を低負荷DPIで抽出（ストリーム自動破棄・日本語パス例外回避のため byte[] を使用）
             using SKBitmap? coverBitmap = await Task.Run(() =>
             {
                 byte[] pdfBytes = File.ReadAllBytes(pdfPath);
@@ -198,6 +199,36 @@ public partial class MainWindow : Window
         }
     }
 
+    private void CoverPreviewBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2) return;
+        if (PdfQueueList.SelectedItem is not PendingPdfItem item || item.CoverPreview == null) return;
+
+        try
+        {
+            string safeName = SanitizeFileName(item.Title);
+            string tempImagePath = Path.Combine(Path.GetTempPath(), $"ComicCoverPreview_{safeName}.png");
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(item.CoverPreview));
+            using (var fileStream = new FileStream(tempImagePath, FileMode.Create, FileAccess.Write, FileShare.Read))
+            {
+                encoder.Save(fileStream);
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = tempImagePath,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Log($"[エラー] 表紙画像を外部アプリで開けませんでした: {ex.Message}");
+            MessageBox.Show($"表紙画像を開けませんでした:\n{ex.Message}", "起動エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void PdfQueueList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (PdfQueueList.SelectedItem is not PendingPdfItem item)
@@ -210,7 +241,6 @@ public partial class MainWindow : Window
         TitleInput.Text = item.Title;
         TitleKanaInput.Text = item.TitleKana;
 
-        // 選択したアイテムに値がある場合はそれを表示し、AI判別不能で未設定の場合は現在の入力欄の値を引き継ぐ
         if (!string.IsNullOrWhiteSpace(item.Author))
         {
             AuthorInput.Text = item.Author;
@@ -383,6 +413,7 @@ public partial class MainWindow : Window
                     throw new FileNotFoundException("元のPDFファイルが見つかりません。", item.PdfPath);
                 }
 
+                // ストリーム自動破棄・日本語パス例外回避のため byte[] として読み込む
                 byte[] pdfBytes = File.ReadAllBytes(item.PdfPath);
                 int pageCount = Conversion.GetPageCount(pdfBytes);
                 if (pageCount <= 0)
