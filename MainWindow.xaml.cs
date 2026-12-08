@@ -1,6 +1,9 @@
 ﻿using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -23,17 +26,127 @@ public class PendingPdfItem
     public BitmapImage? CoverPreview { get; set; }
 }
 
+public class AppUserSettings
+{
+    public string BindingDirection { get; set; } = "rtl";
+    public string Dpi { get; set; } = "200";
+    public bool TrimMarginEnabled { get; set; } = true;
+    public double MarginMm { get; set; } = 0.0;
+}
+
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<PendingPdfItem> _pendingItems = [];
     private bool _isProcessing = false;
     private bool _isUpdatingUi = false;
 
+    private static readonly string SettingsFilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "ComicPdfToEpub",
+        "settings.json");
+
     public MainWindow()
     {
         InitializeComponent();
+        LoadUserSettings();
         PdfQueueList.ItemsSource = _pendingItems;
         Log("準備完了。PDFファイルをドロップしてください。");
+    }
+
+    private void LoadUserSettings()
+    {
+        try
+        {
+            if (File.Exists(SettingsFilePath))
+            {
+                string json = File.ReadAllText(SettingsFilePath);
+                var settings = JsonSerializer.Deserialize<AppUserSettings>(json);
+                if (settings != null)
+                {
+                    SelectComboBoxItemByTag(BindingDirectionCombo, settings.BindingDirection);
+                    SelectComboBoxItemByTag(DpiCombo, settings.Dpi);
+                    TrimMarginCheck.IsChecked = settings.TrimMarginEnabled;
+                    double safeMm = Math.Max(0.0, settings.MarginMm);
+                    MarginMmInput.Text = safeMm.ToString("0.##", CultureInfo.InvariantCulture);
+                }
+            }
+        }
+        catch
+        {
+            // 設定ファイル破損時はデフォルト値を維持
+        }
+
+        UpdateMarginInputEnabledState();
+    }
+
+    private void SaveUserSettings()
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(SettingsFilePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            string directionTag = (BindingDirectionCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "rtl";
+            string dpiTag = (DpiCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "200";
+
+            var settings = new AppUserSettings
+            {
+                BindingDirection = directionTag,
+                Dpi = dpiTag,
+                TrimMarginEnabled = TrimMarginCheck.IsChecked == true,
+                MarginMm = ParseMarginMm()
+            };
+
+            string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(SettingsFilePath, json);
+        }
+        catch
+        {
+            // 保存失敗時は終了処理を妨げない
+        }
+    }
+
+    private static void SelectComboBoxItemByTag(ComboBox comboBox, string? targetTag)
+    {
+        if (string.IsNullOrWhiteSpace(targetTag)) return;
+
+        foreach (var obj in comboBox.Items)
+        {
+            if (obj is ComboBoxItem item &&
+                string.Equals(item.Tag?.ToString(), targetTag, StringComparison.OrdinalIgnoreCase))
+            {
+                comboBox.SelectedItem = item;
+                return;
+            }
+        }
+    }
+
+    private double ParseMarginMm()
+    {
+        if (double.TryParse(MarginMmInput.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double mm) && mm >= 0.0)
+        {
+            return mm;
+        }
+        return 0.0;
+    }
+
+    private void TrimMarginCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        UpdateMarginInputEnabledState();
+    }
+
+    private void UpdateMarginInputEnabledState()
+    {
+        if (MarginMmInput == null || TrimMarginCheck == null) return;
+        MarginMmInput.IsEnabled = TrimMarginCheck.IsChecked == true;
+    }
+
+    private void Window_Closing(object sender, CancelEventArgs e)
+    {
+        SaveUserSettings();
     }
 
     private void Log(string message)
@@ -296,11 +409,25 @@ public partial class MainWindow : Window
             }
         }
 
+        // 余白量の入力検証
+        double marginMm = 0.0;
+        if (TrimMarginCheck.IsChecked == true)
+        {
+            if (!double.TryParse(MarginMmInput.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out marginMm) || marginMm < 0.0 || marginMm > 30.0)
+            {
+                MessageBox.Show("余白量は 0 ～ 30 の数値（mm）で入力してください。", "入力確認", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MarginMmInput.Focus();
+                return;
+            }
+        }
+
         SetBusyState(true);
 
         bool isRtl = ((ComboBoxItem)BindingDirectionCombo.SelectedItem).Tag.ToString() == "rtl";
         int dpi = int.Parse(((ComboBoxItem)DpiCombo.SelectedItem).Tag.ToString()!);
         bool trimMargin = TrimMarginCheck.IsChecked == true;
+        // 新書判コミック(高さ176mm)基準の余白比率を算出
+        double marginRatio = marginMm / 176.0;
 
         var itemsToConvert = _pendingItems.ToList();
         int successCount = 0;
@@ -324,7 +451,7 @@ public partial class MainWindow : Window
                     item.Publisher = lastPublisher;
                 }
 
-                bool ok = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin);
+                bool ok = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin, marginRatio, marginMm);
                 if (ok)
                 {
                     successCount++;
@@ -357,13 +484,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> ConvertSinglePdfToEpubAsync(PendingPdfItem item, bool isRtl, int dpi, bool trimMargin)
+    private async Task<bool> ConvertSinglePdfToEpubAsync(PendingPdfItem item, bool isRtl, int dpi, bool trimMargin, double marginRatio, double marginMm)
     {
         string outputDir = Path.GetDirectoryName(item.PdfPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
         string safeFileName = SanitizeFileName(item.Title);
         string outputEpubPath = Path.Combine(outputDir, $"{safeFileName}.epub");
 
-        Log($"ePub変換開始: 「{item.Title}」 (著者: {(string.IsNullOrWhiteSpace(item.Author) ? "未設定" : item.Author)} / 出版社: {(string.IsNullOrWhiteSpace(item.Publisher) ? "未設定" : item.Publisher)})");
+        string trimDesc = trimMargin ? $"余白カット有効(残し余白 {marginMm:0.##}mm)" : "余白カット無効";
+        Log($"ePub変換開始: 「{item.Title}」 [{trimDesc}] (著者: {(string.IsNullOrWhiteSpace(item.Author) ? "未設定" : item.Author)} / 出版社: {(string.IsNullOrWhiteSpace(item.Publisher) ? "未設定" : item.Publisher)})");
 
         try
         {
@@ -391,7 +519,7 @@ public partial class MainWindow : Window
                             ?? throw new InvalidDataException($"{i + 1}ページ目の画像化に失敗しました。");
 
                         using SKBitmap processedBitmap = trimMargin
-                            ? ImageProcessor.TrimAndAdd2mmMargin(rawBitmap)
+                            ? ImageProcessor.TrimAndAdd2mmMargin(rawBitmap, marginRatio)
                             : rawBitmap.Copy();
 
                         using SKImage image = SKImage.FromBitmap(processedBitmap);

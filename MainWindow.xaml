@@ -4,7 +4,8 @@
         Title="自炊コミック PDF → 右綴じ ePub3 コンバーター" 
         Height="710" Width="760"
         WindowStartupLocation="CenterScreen"
-        Background="#1E1E2E" Foreground="#CDD6F4">
+        Background="#1E1E2E" Foreground="#CDD6F4"
+        Closing="Window_Closing">
 
     <Grid Margin="18">
         <Grid.RowDefinitions>
@@ -35,8 +36,15 @@
                     </ComboBox>
                 </StackPanel>
 
-                <CheckBox x:Name="TrimMarginCheck" Content="スキャン余白を自動カット（余白0mm）" 
-                          IsChecked="True" Foreground="#CDD6F4" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="TrimMarginCheck" Content="スキャン余白を自動カット" 
+                              IsChecked="True" Foreground="#CDD6F4" VerticalAlignment="Center"
+                              Checked="TrimMarginCheck_Changed" Unchecked="TrimMarginCheck_Changed"/>
+                    <TextBlock Text="（残し余白:" Foreground="#A6ADC8" VerticalAlignment="Center" Margin="6,0,4,0"/>
+                    <TextBox x:Name="MarginMmInput" Width="42" Text="0" TextAlignment="Right"
+                             Background="#181825" Foreground="#CDD6F4" BorderBrush="#45475A" Padding="3,1"/>
+                    <TextBlock Text="mm）" Foreground="#A6ADC8" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                </StackPanel>
             </WrapPanel>
         </Border>
 
