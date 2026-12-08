@@ -361,3 +361,9 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# 配布用ZIP出力フォルダ
+ReleaseZips/
+
+# GitHub Actions ワークフローフォルダ
+.github/workflows/
