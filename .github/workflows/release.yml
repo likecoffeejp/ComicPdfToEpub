@@ -1,0 +1,46 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - 'v*'   # v1.0.0 などのタグがプッシュされたときに自動実行
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Extract Version from Tag
+        id: get_version
+        shell: pwsh
+        run: |
+          # タグ名 (例: v1.0.1) から先頭の "v" を除去して 1.0.1 を取得
+          $ver = "${{ github.ref_name }}" -replace '^v', ''
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Publish with Tag Version
+        run: |
+          dotnet publish ComicPdfToEpub/ComicPdfToEpub.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:Version=${{ steps.get_version.outputs.version }} `
+            -o publish_out
+
+      - name: Create Versioned ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.get_version.outputs.version }}"
+          Compress-Archive -Path "publish_out\*" -DestinationPath "ComicPdfToEpub_v${ver}_win-x64.zip" -Force
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ComicPdfToEpub_v${{ steps.get_version.outputs.version }}_win-x64.zip
