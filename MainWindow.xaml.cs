@@ -20,8 +20,6 @@ public class PendingPdfItem
     public string Author { get; set; } = string.Empty;
     public string AuthorKana { get; set; } = string.Empty;
     public string Publisher { get; set; } = string.Empty;
-    public bool IsAuthorAiDetected { get; set; }
-    public bool IsPublisherAiDetected { get; set; }
     public BitmapImage? CoverPreview { get; set; }
 }
 
@@ -88,20 +86,19 @@ public partial class MainWindow : Window
         }
 
         SetBusyState(true);
-        string apiKey = ApiKeyBox.Password;
 
         try
         {
             foreach (var pdfPath in pdfFiles)
             {
-                await LoadAndAnalyzePdfAsync(pdfPath, apiKey);
+                await LoadPdfAsync(pdfPath);
             }
 
             if (_pendingItems.Count > 0)
             {
                 PdfQueueList.SelectedIndex = 0;
                 CreateEpubButton.IsEnabled = true;
-                Log("書誌情報を確認・必要に応じて入力し、「ePub作成」ボタンを押してください。");
+                Log("書誌情報を確認・入力し、「ePub作成」ボタンを押してください。");
             }
         }
         finally
@@ -110,7 +107,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task LoadAndAnalyzePdfAsync(string pdfPath, string apiKey)
+    private async Task LoadPdfAsync(string pdfPath)
     {
         string fileName = Path.GetFileName(pdfPath);
         string defaultTitle = Path.GetFileNameWithoutExtension(pdfPath);
@@ -118,7 +115,7 @@ public partial class MainWindow : Window
 
         try
         {
-            // 表紙（1ページ目）を低負荷DPIで抽出（ストリーム自動破棄・日本語パス例外回避のため byte[] を使用）
+            // 表紙（1ページ目）を低負荷DPIで抽出
             using SKBitmap? coverBitmap = await Task.Run(() =>
             {
                 byte[] pdfBytes = File.ReadAllBytes(pdfPath);
@@ -137,53 +134,24 @@ public partial class MainWindow : Window
 
             BitmapImage previewImage = ConvertToBitmapImage(coverBitmap);
 
-            // 現在保持されている著者名・出版社名（1冊目作成後の連続作成時や複数ドロップ時の引き継ぎ用）
+            // 現在保持されている著者名・出版社名を引き継ぐ
             string retainedAuthor = AuthorInput.Text.Trim();
             string retainedAuthorKana = AuthorKanaInput.Text.Trim();
             string retainedPublisher = PublisherInput.Text.Trim();
-
-            // AIによる表紙スキャン（書籍名カナ・著者名・著者名カナ・出版社名の推測）
-            Log($"表紙をAIスキャン中: {fileName}");
-            var (aiMeta, statusMsg) = await CoverAiAnalyzer.AnalyzeCoverAsync(coverBitmap, defaultTitle, apiKey);
-            Log($"  {statusMsg}");
-
-            bool authorDetected = !string.IsNullOrWhiteSpace(aiMeta.Author);
-            bool publisherDetected = !string.IsNullOrWhiteSpace(aiMeta.Publisher);
-
-            // AIで判別できた場合はAI結果を採用、判別できなかった場合は保持している値を引き継ぐ
-            string resolvedAuthor = authorDetected ? aiMeta.Author : retainedAuthor;
-            string resolvedAuthorKana = !string.IsNullOrWhiteSpace(aiMeta.AuthorKana)
-                ? aiMeta.AuthorKana
-                : (authorDetected ? string.Empty : retainedAuthorKana);
-            string resolvedPublisher = publisherDetected ? aiMeta.Publisher : retainedPublisher;
 
             var item = new PendingPdfItem
             {
                 PdfPath = pdfPath,
                 Title = defaultTitle,
-                TitleKana = aiMeta.TitleKana,
-                Author = resolvedAuthor,
-                AuthorKana = resolvedAuthorKana,
-                Publisher = resolvedPublisher,
-                IsAuthorAiDetected = authorDetected,
-                IsPublisherAiDetected = publisherDetected,
+                TitleKana = string.Empty,
+                Author = retainedAuthor,
+                AuthorKana = retainedAuthorKana,
+                Publisher = retainedPublisher,
                 CoverPreview = previewImage
             };
 
             _pendingItems.Add(item);
-
-            // 1冊目でAIが判別できた場合、UI欄も更新して以降の巻のデフォルト値として保持する
-            _isUpdatingUi = true;
-            if (authorDetected)
-            {
-                AuthorInput.Text = resolvedAuthor;
-                AuthorKanaInput.Text = resolvedAuthorKana;
-            }
-            if (publisherDetected)
-            {
-                PublisherInput.Text = resolvedPublisher;
-            }
-            _isUpdatingUi = false;
+            Log($"読み込み完了: {fileName}");
         }
         catch (UnauthorizedAccessException)
         {
@@ -195,7 +163,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            Log($"[エラー] PDF解析に失敗しました: {fileName} ({ex.Message})");
+            Log($"[エラー] PDF読み込みに失敗しました: {fileName} ({ex.Message})");
         }
     }
 
@@ -284,20 +252,14 @@ public partial class MainWindow : Window
         item.AuthorKana = AuthorKanaInput.Text;
         item.Publisher = PublisherInput.Text;
 
-        // AI判別できなかった（未設定の）2冊目以降の待機アイテムにも、入力した著者名・出版社名を自動引き継ぎする
+        // 2冊目以降の待機アイテムにも、入力した著者名・出版社名を自動引き継ぎする
         foreach (var other in _pendingItems)
         {
             if (ReferenceEquals(other, item)) continue;
 
-            if (!other.IsAuthorAiDetected)
-            {
-                other.Author = item.Author;
-                other.AuthorKana = item.AuthorKana;
-            }
-            if (!other.IsPublisherAiDetected)
-            {
-                other.Publisher = item.Publisher;
-            }
+            other.Author = item.Author;
+            other.AuthorKana = item.AuthorKana;
+            other.Publisher = item.Publisher;
         }
     }
 
@@ -352,7 +314,6 @@ public partial class MainWindow : Window
         {
             foreach (var item in itemsToConvert)
             {
-                // アイテム側の著者名・出版社名が空の場合、保持している値を補完してePub作成に使用
                 if (string.IsNullOrWhiteSpace(item.Author) && !string.IsNullOrWhiteSpace(lastAuthor))
                 {
                     item.Author = lastAuthor;
@@ -413,7 +374,6 @@ public partial class MainWindow : Window
                     throw new FileNotFoundException("元のPDFファイルが見つかりません。", item.PdfPath);
                 }
 
-                // ストリーム自動破棄・日本語パス例外回避のため byte[] として読み込む
                 byte[] pdfBytes = File.ReadAllBytes(item.PdfPath);
                 int pageCount = Conversion.GetPageCount(pdfBytes);
                 if (pageCount <= 0)
