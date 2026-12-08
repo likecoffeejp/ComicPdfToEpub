@@ -28,6 +28,8 @@ public static class CoverAiAnalyzer
         Timeout = TimeSpan.FromSeconds(25)
     };
 
+    private static string? _cachedModelPath;
+
     /// <summary>
     /// 表紙画像とPDFファイル名をGemini APIに送信し、書籍名(カナ)・著者名・著者名(カナ)・出版社名を推測する
     /// </summary>
@@ -39,15 +41,19 @@ public static class CoverAiAnalyzer
             return (new BookMetadataResult(), "APIキー未設定のためAIスキャンをスキップしました。手動で入力してください。");
         }
 
+        string trimmedKey = apiKey.Trim();
+
         try
         {
+            // 利用可能なFlashモデルを自動取得（例: "models/gemini-2.5-flash" 等）
+            string modelPath = await ResolveAvailableFlashModelAsync(trimmedKey);
+            string endpoint = $"https://generativelanguage.googleapis.com/v1beta/{modelPath}:generateContent?key={trimmedKey}";
+
             // AI送信用に長辺1024px以下に縮小して軽量化
             using SKBitmap resized = ResizeForAi(coverBitmap, 1024);
             using SKImage image = SKImage.FromBitmap(resized);
             using SKData encoded = image.Encode(SKEncodedImageFormat.Jpeg, 80);
             string base64Image = Convert.ToBase64String(encoded.ToArray());
-
-            string endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={apiKey.Trim()}";
 
             string promptText =
                 $"この日本の書籍（主にコミック）の表紙画像とファイル名「{defaultTitle}」から、以下の書誌情報を抽出・推測してください。\n" +
@@ -91,7 +97,9 @@ public static class CoverAiAnalyzer
 
             if (!response.IsSuccessStatusCode)
             {
-                return (new BookMetadataResult(), $"AIスキャン失敗 (HTTP {(int)response.StatusCode})。手動で入力してください。");
+                _cachedModelPath = null;
+                string errDetail = await ExtractApiErrorAsync(response);
+                return (new BookMetadataResult(), $"AIスキャン失敗 (HTTP {(int)response.StatusCode}: {errDetail})。手動で入力してください。");
             }
 
             string responseJson = await response.Content.ReadAsStringAsync();
@@ -140,6 +148,91 @@ public static class CoverAiAnalyzer
         {
             return (new BookMetadataResult(), $"AI解析中に予期しないエラーが発生しました: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// モデル一覧APIから generateContent に対応した利用可能な最新Flashモデルを自動選択する
+    /// </summary>
+    private static async Task<string> ResolveAvailableFlashModelAsync(string apiKey)
+    {
+        if (!string.IsNullOrEmpty(_cachedModelPath))
+        {
+            return _cachedModelPath;
+        }
+
+        string listUrl = $"https://generativelanguage.googleapis.com/v1beta/models?key={apiKey}";
+        using var response = await _httpClient.GetAsync(listUrl);
+        if (!response.IsSuccessStatusCode)
+        {
+            string errDetail = await ExtractApiErrorAsync(response);
+            throw new HttpRequestException($"モデル一覧取得失敗 (HTTP {(int)response.StatusCode}: {errDetail})");
+        }
+
+        string json = await response.Content.ReadAsStringAsync();
+        using JsonDocument doc = JsonDocument.Parse(json);
+
+        var candidates = new List<string>();
+        if (doc.RootElement.TryGetProperty("models", out JsonElement modelsArray))
+        {
+            foreach (JsonElement m in modelsArray.EnumerateArray())
+            {
+                string? name = m.TryGetProperty("name", out var nProp) ? nProp.GetString() : null;
+                if (string.IsNullOrEmpty(name)) continue;
+
+                bool supportsGenerate = false;
+                if (m.TryGetProperty("supportedGenerationMethods", out JsonElement methodsProp))
+                {
+                    foreach (JsonElement method in methodsProp.EnumerateArray())
+                    {
+                        if (method.GetString() == "generateContent")
+                        {
+                            supportsGenerate = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (supportsGenerate && name.Contains("gemini", StringComparison.OrdinalIgnoreCase))
+                {
+                    candidates.Add(name);
+                }
+            }
+        }
+
+        // 標準の flash モデル（画像・TTS・埋め込み専用を除外）を新しい順に優先選択
+        string? selected = candidates
+            .Where(n => n.Contains("flash", StringComparison.OrdinalIgnoreCase)
+                     && !n.Contains("image", StringComparison.OrdinalIgnoreCase)
+                     && !n.Contains("tts", StringComparison.OrdinalIgnoreCase)
+                     && !n.Contains("thinking", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(n => n, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault()
+            ?? candidates.OrderByDescending(n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+
+        if (string.IsNullOrEmpty(selected))
+        {
+            throw new InvalidOperationException("このAPIキーで利用可能なGeminiモデルが見つかりませんでした。");
+        }
+
+        _cachedModelPath = selected;
+        return selected;
+    }
+
+    private static async Task<string> ExtractApiErrorAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            using JsonDocument doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var err) &&
+                err.TryGetProperty("message", out var msg))
+            {
+                return msg.GetString() ?? response.ReasonPhrase ?? "Unknown error";
+            }
+        }
+        catch { }
+
+        return response.ReasonPhrase ?? "Unknown error";
     }
 
     private static SKBitmap ResizeForAi(SKBitmap source, int maxDimension)
