@@ -1,29 +1,54 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <UseWPF>true</UseWPF>
-    <PlatformTarget>x64</PlatformTarget>
-    <Platforms>x64</Platforms>
-	  
-	<!-- リリース発行時の不要ファイル削減設定 -->
-	<DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
-	<DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
-	<SatelliteResourceLanguages>ja;en</SatelliteResourceLanguages>	  
-  </PropertyGroup>
+	<PropertyGroup>
+		<OutputType>WinExe</OutputType>
+		<TargetFramework>net10.0-windows</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<UseWPF>true</UseWPF>
+		<Platforms>x64</Platforms>
+		<PlatformTarget>x64</PlatformTarget>
+		<Version>1.0.0</Version>
 
-  <ItemGroup>
-    <PackageReference Include="PDFtoImage" Version="5.4.0" />
-    <PackageReference Include="SkiaSharp" Version="4.159.0" />
-  </ItemGroup>
+		<!-- リリース発行時の不要ファイル削減設定 -->
+		<DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+		<DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+		<SatelliteResourceLanguages>ja;en</SatelliteResourceLanguages>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <None Update="README.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-  </ItemGroup>
+	<ItemGroup>
+		<PackageReference Include="PDFtoImage" Version="5.1.1" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Update="README.txt">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+	</ItemGroup>
+
+	<!-- Visual Studio の「発行」実行時、発行先フォルダが存在する場合にバージョン付きZIPを作成する -->
+	<Target Name="ZipPublishedOutput"
+			AfterTargets="Publish;PublishToFileSystem;Build"
+			Condition="'$(PublishProtocol)' == 'FileSystem' or '$(DeployOnBuild)' == 'true'">
+		<PropertyGroup>
+			<FullPublishDir>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</FullPublishDir>
+			<ZipOutputDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\ReleaseZips'))\</ZipOutputDir>
+			<SafeVersion Condition="'$(Version)' != ''">$(Version)</SafeVersion>
+			<SafeVersion Condition="'$(SafeVersion)' == ''">1.0.0</SafeVersion>
+			<SafeRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</SafeRid>
+			<SafeRid Condition="'$(SafeRid)' == ''">win-x64</SafeRid>
+			<ZipFullPath>$(ZipOutputDir)$(AssemblyName)_v$(SafeVersion)_$(SafeRid).zip</ZipFullPath>
+		</PropertyGroup>
+
+		<MakeDir Directories="$(ZipOutputDir)" Condition="Exists('$(FullPublishDir)')" />
+		<ZipDirectory SourceDirectory="$(FullPublishDir)"
+					  DestinationFile="$(ZipFullPath)"
+					  Overwrite="true"
+					  Condition="Exists('$(FullPublishDir)')" />
+
+		<Message Importance="High"
+				 Text="==> [ZIP作成完了] 出力先: $(ZipFullPath)"
+				 Condition="Exists('$(FullPublishDir)')" />
+	</Target>
 
 </Project>
