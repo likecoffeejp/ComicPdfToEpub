@@ -76,7 +76,9 @@ public static class ImageProcessor
         var srcRect = new SKRect(left, top, right + 1, bottom + 1);
         var destRect = new SKRect(marginPx, marginPx, marginPx + cropWidth, marginPx + cropHeight);
 
-        canvas.DrawBitmap(source, srcRect, destRect);
+        using var sourceImage = SKImage.FromBitmap(source);
+        canvas.DrawImage(sourceImage, srcRect, destRect, SKSamplingOptions.Default);
+
         return result;
     }
 
