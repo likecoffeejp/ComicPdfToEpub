@@ -3,7 +3,7 @@ param(
     [string]$Version  # 例: "1.0.1" ("v"なしで指定)
 )
 
-$csprojPath = "ComicPdfToEpub\ComicPdfToEpub.csproj"
+$csprojPath = "ComicPdfToEpub.csproj"
 $tagName = "v$Version"
 
 # 1. .csproj 内の <Version>...</Version> を書き換え
