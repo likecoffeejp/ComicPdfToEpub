@@ -8,7 +8,7 @@
 		<UseWPF>true</UseWPF>
 		<Platforms>AnyCPU;x64</Platforms>
 		<PlatformTarget>x64</PlatformTarget>
-		<Version>1.0.3</Version>
+		<Version>1.0.4</Version>
 
 		<!-- リリース発行時の不要ファイル削減設定 -->
 		<DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
