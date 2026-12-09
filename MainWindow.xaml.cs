@@ -69,6 +69,7 @@ public class AppUserSettings
     public string Dpi { get; set; } = "200";
     public bool TrimMarginEnabled { get; set; } = true;
     public double MarginMm { get; set; } = 0.0;
+    public bool InsertBlankPage2 { get; set; } = true;
 }
 
 public partial class MainWindow : Window
@@ -105,6 +106,7 @@ public partial class MainWindow : Window
                     TrimMarginCheck.IsChecked = settings.TrimMarginEnabled;
                     double safeMm = Math.Max(0.0, settings.MarginMm);
                     MarginMmInput.Text = safeMm.ToString("0.##", CultureInfo.InvariantCulture);
+                    InsertBlankPage2Check.IsChecked = settings.InsertBlankPage2;
                 }
             }
         }
@@ -134,7 +136,8 @@ public partial class MainWindow : Window
                 BindingDirection = directionTag,
                 Dpi = dpiTag,
                 TrimMarginEnabled = TrimMarginCheck.IsChecked == true,
-                MarginMm = ParseMarginMm()
+                MarginMm = ParseMarginMm(),
+                InsertBlankPage2 = InsertBlankPage2Check.IsChecked == true
             };
 
             string json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
@@ -476,6 +479,7 @@ public partial class MainWindow : Window
         bool isRtl = ((ComboBoxItem)BindingDirectionCombo.SelectedItem).Tag.ToString() == "rtl";
         int dpi = int.Parse(((ComboBoxItem)DpiCombo.SelectedItem).Tag.ToString()!);
         bool trimMargin = TrimMarginCheck.IsChecked == true;
+        bool insertBlankPage2 = InsertBlankPage2Check.IsChecked == true;
         // 新書判コミック(高さ176mm)基準の余白比率を算出
         double marginRatio = marginMm / 176.0;
 
@@ -500,7 +504,7 @@ public partial class MainWindow : Window
                     item.Publisher = lastPublisher;
                 }
 
-                long? createdBytes = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin, marginRatio, marginMm);
+                long? createdBytes = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin, marginRatio, marginMm, insertBlankPage2);
                 if (createdBytes.HasValue)
                 {
                     successCount++;
@@ -530,7 +534,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<long?> ConvertSinglePdfToEpubAsync(PendingPdfItem item, bool isRtl, int dpi, bool trimMargin, double marginRatio, double marginMm)
+    private async Task<long?> ConvertSinglePdfToEpubAsync(PendingPdfItem item, bool isRtl, int dpi, bool trimMargin, double marginRatio, double marginMm, bool insertBlankPage2)
     {
         string outputDir = Path.GetDirectoryName(item.PdfPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
         string safeFileName = SanitizeFileName(item.Title);
@@ -555,7 +559,9 @@ public partial class MainWindow : Window
                     throw new InvalidDataException("有効なページが存在しません。");
                 }
 
-                var pagesData = new List<EpubPageData>(pageCount);
+                int capacity = insertBlankPage2 ? pageCount + 1 : pageCount;
+                var pagesData = new List<EpubPageData>(capacity);
+                int nextPageNumber = 1;
 
                 for (int i = 0; i < pageCount; i++)
                 {
@@ -572,14 +578,35 @@ public partial class MainWindow : Window
                         using SKData encoded = image.Encode(SKEncodedImageFormat.Jpeg, 88)
                             ?? throw new InvalidOperationException($"{i + 1}ページ目のJPEG圧縮に失敗しました。");
 
+                        int pageNum = nextPageNumber++;
                         pagesData.Add(new EpubPageData
                         {
-                            PageNumber = i + 1,
-                            FileName = $"page_{i + 1:D4}.jpg",
+                            PageNumber = pageNum,
+                            FileName = $"page_{pageNum:D4}.jpg",
                             ImageBytes = encoded.ToArray(),
                             Width = processedBitmap.Width,
                             Height = processedBitmap.Height
                         });
+
+                        // 1ページ目（表紙）の直後に、表紙と同じ大きさの白紙ページ（2ページ目）を生成して追加
+                        if (i == 0 && insertBlankPage2)
+                        {
+                            int coverWidth = processedBitmap.Width;
+                            int coverHeight = processedBitmap.Height;
+                            byte[] blankJpegBytes = CreateBlankWhiteJpeg(coverWidth, coverHeight);
+                            int blankPageNum = nextPageNumber++;
+
+                            pagesData.Add(new EpubPageData
+                            {
+                                PageNumber = blankPageNum,
+                                FileName = $"page_{blankPageNum:D4}.jpg",
+                                ImageBytes = blankJpegBytes,
+                                Width = coverWidth,
+                                Height = coverHeight
+                            });
+
+                            Log($"  2ページ目に表紙と同サイズ ({coverWidth}x{coverHeight}) の白紙イメージを追加しました。");
+                        }
                     }
                     catch (OutOfMemoryException)
                     {
@@ -627,6 +654,21 @@ public partial class MainWindow : Window
             MessageBox.Show($"「{item.DisplayName}」の変換中にエラーが発生しました:\n{ex.Message}", "変換エラー", MessageBoxButton.OK, MessageBoxImage.Error);
             return null;
         }
+    }
+
+    private static byte[] CreateBlankWhiteJpeg(int width, int height)
+    {
+        using var blankBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        using (var canvas = new SKCanvas(blankBitmap))
+        {
+            canvas.Clear(SKColors.White);
+        }
+
+        using SKImage image = SKImage.FromBitmap(blankBitmap);
+        using SKData encoded = image.Encode(SKEncodedImageFormat.Jpeg, 88)
+            ?? throw new InvalidOperationException("白紙ページのJPEG生成に失敗しました。");
+
+        return encoded.ToArray();
     }
 
     private void SetBusyState(bool isBusy)
