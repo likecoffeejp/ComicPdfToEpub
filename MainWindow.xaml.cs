@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
@@ -86,9 +87,39 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        string appVersion = GetAppVersionString();
+        Title = $"{Title} {appVersion}";
+
         LoadUserSettings();
         PdfQueueList.ItemsSource = _pendingItems;
-        Log("準備完了。PDFファイルをドロップしてください。");
+        Log($"準備完了 ({appVersion})。PDFファイルをドロップしてください。");
+    }
+
+    private static string GetAppVersionString()
+    {
+        var assembly = Assembly.GetExecutingAssembly();
+
+        // <Version> または -p:Version で設定された InformationalVersion を優先取得
+        string? infoVersion = assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion;
+
+        if (!string.IsNullOrWhiteSpace(infoVersion))
+        {
+            // .NET SDK が自動付加する "+コミットハッシュ" 部分があれば除去
+            int plusIndex = infoVersion.IndexOf('+');
+            string cleanVersion = plusIndex >= 0 ? infoVersion[..plusIndex] : infoVersion;
+            return cleanVersion.StartsWith('v') ? cleanVersion : $"v{cleanVersion}";
+        }
+
+        Version? asmVersion = assembly.GetName().Version;
+        if (asmVersion != null)
+        {
+            return $"v{asmVersion.Major}.{asmVersion.Minor}.{asmVersion.Build}";
+        }
+
+        return "v1.0.0";
     }
 
     private void LoadUserSettings()
@@ -278,7 +309,6 @@ public partial class MainWindow : Window
 
         try
         {
-            // 表紙（1ページ目）を低負荷DPIで抽出
             using SKBitmap? coverBitmap = await Task.Run(() =>
             {
                 byte[] pdfBytes = File.ReadAllBytes(pdfPath);
@@ -297,7 +327,6 @@ public partial class MainWindow : Window
 
             BitmapImage previewImage = ConvertToBitmapImage(coverBitmap);
 
-            // 現在保持されている著者名・出版社名を引き継ぐ
             string retainedAuthor = AuthorInput.Text.Trim();
             string retainedAuthorKana = AuthorKanaInput.Text.Trim();
             string retainedPublisher = PublisherInput.Text.Trim();
@@ -415,7 +444,6 @@ public partial class MainWindow : Window
         item.AuthorKana = AuthorKanaInput.Text;
         item.Publisher = PublisherInput.Text;
 
-        // 未変換の2冊目以降の待機アイテムにも、入力した著者名・出版社名を自動引き継ぎする
         foreach (var other in _pendingItems)
         {
             if (ReferenceEquals(other, item) || other.IsConverted) continue;
@@ -450,7 +478,6 @@ public partial class MainWindow : Window
         var itemsToConvert = _pendingItems.Where(i => !i.IsConverted).ToList();
         if (itemsToConvert.Count == 0) return;
 
-        // 書籍名が空欄の項目があるかチェック
         foreach (var item in itemsToConvert)
         {
             if (string.IsNullOrWhiteSpace(item.Title))
@@ -462,7 +489,6 @@ public partial class MainWindow : Window
             }
         }
 
-        // 余白量の入力検証
         double marginMm = 0.0;
         if (TrimMarginCheck.IsChecked == true)
         {
@@ -480,12 +506,10 @@ public partial class MainWindow : Window
         int dpi = int.Parse(((ComboBoxItem)DpiCombo.SelectedItem).Tag.ToString()!);
         bool trimMargin = TrimMarginCheck.IsChecked == true;
         bool insertBlankPage2 = InsertBlankPage2Check.IsChecked == true;
-        // 新書判コミック(高さ176mm)基準の余白比率を算出
         double marginRatio = marginMm / 176.0;
 
         int successCount = 0;
 
-        // 2冊目以降の連続作成用に、現在の著者名・出版社名を保持
         string lastAuthor = AuthorInput.Text.Trim();
         string lastAuthorKana = AuthorKanaInput.Text.Trim();
         string lastPublisher = PublisherInput.Text.Trim();
@@ -520,7 +544,6 @@ public partial class MainWindow : Window
 
             Log($"変換処理終了: {successCount} / {itemsToConvert.Count} 件成功");
 
-            // 次のPDFを連続ドロップした際に引き継げるよう、著者名・出版社名は保持する
             _isUpdatingUi = true;
             AuthorInput.Text = lastAuthor;
             AuthorKanaInput.Text = lastAuthorKana;
@@ -588,7 +611,6 @@ public partial class MainWindow : Window
                             Height = processedBitmap.Height
                         });
 
-                        // 1ページ目（表紙）の直後に、表紙と同じ大きさの白紙ページ（2ページ目）を生成して追加
                         if (i == 0 && insertBlankPage2)
                         {
                             int coverWidth = processedBitmap.Width;
