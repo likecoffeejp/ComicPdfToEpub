@@ -49,32 +49,32 @@ public static class EpubBuilder
         }
 
         // 2. META-INF/container.xml
-        AddTextEntry(archive, "META-INF/container.xml", """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-              <rootfiles>
-                <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-              </rootfiles>
-            </container>
-            """);
+        string containerXml =
+@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<container version=""1.0"" xmlns=""urn:oasis:names:tc:opendocument:xmlns:container"">
+  <rootfiles>
+    <rootfile full-path=""OEBPS/content.opf"" media-type=""application/oebps-package+xml""/>
+  </rootfiles>
+</container>";
+        AddTextEntry(archive, "META-INF/container.xml", containerXml);
 
         // 3. OEBPS/style.css
-        AddTextEntry(archive, "OEBPS/style.css", """
-            @charset "UTF-8";
-            html, body {
-              margin: 0;
-              padding: 0;
-              width: 100%;
-              height: 100%;
-              background-color: #000000;
-              overflow: hidden;
-            }
-            svg {
-              display: block;
-              width: 100%;
-              height: 100%;
-            }
-            """);
+        string styleCss =
+@"@charset ""UTF-8"";
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+  overflow: hidden;
+}
+svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}";
+        AddTextEntry(archive, "OEBPS/style.css", styleCss);
 
         // 4. 各ページの画像とXHTMLを追加
         var manifestItems = new StringBuilder();
@@ -101,7 +101,7 @@ public static class EpubBuilder
             manifestItems.AppendLine($"    <item id=\"{xhtmlId}\" href=\"{xhtmlRelPath}\" media-type=\"application/xhtml+xml\" properties=\"svg\"/>");
 
             // 見開きページ配置指定（表紙は単独中央、以降は綴じ方向に応じて左右配置）
-            string spreadProp = "";
+            string spreadProp;
             if (i == 0)
             {
                 spreadProp = " properties=\"rendition:page-spread-center\"";
@@ -130,45 +130,43 @@ public static class EpubBuilder
                 navItems.AppendLine($"      <li><a href=\"{xhtmlRelPath}\">本編開始</a></li>");
             }
 
-            string pageXhtml = $"""
-                <?xml version="1.0" encoding="UTF-8"?>
-                <!DOCTYPE html>
-                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">
-                <head>
-                  <meta charset="UTF-8"/>
-                  <title>{EscapeXml(title)} - {page.PageNumber}</title>
-                  <meta name="viewport" content="width={page.Width}, height={page.Height}"/>
-                  <link rel="stylesheet" type="text/css" href="../style.css"/>
-                </head>
-                <body>
-                  <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
-                       version="1.1" width="100%" height="100%" viewBox="0 0 {page.Width} {page.Height}">
-                    <image width="{page.Width}" height="{page.Height}" xlink:href="../{imgRelPath}"/>
-                  </svg>
-                </body>
-                </html>
-                """;
+            string pageXhtml =
+$@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<!DOCTYPE html>
+<html xmlns=""http://www.w3.org/1999/xhtml"" xmlns:epub=""http://www.idpf.org/2007/ops"" xml:lang=""ja"">
+<head>
+  <meta charset=""UTF-8""/>
+  <title>{EscapeXml(title)} - {page.PageNumber}</title>
+  <meta name=""viewport"" content=""width={page.Width}, height={page.Height}""/>
+  <link rel=""stylesheet"" type=""text/css"" href=""../style.css""/>
+</head>
+<body>
+  <svg xmlns=""http://www.w3.org/2000/svg"" xmlns:xlink=""http://www.w3.org/1999/xlink""
+       version=""1.1"" width=""100%"" height=""100%"" viewBox=""0 0 {page.Width} {page.Height}"">
+    <image width=""{page.Width}"" height=""{page.Height}"" xlink:href=""../{imgRelPath}""/>
+  </svg>
+</body>
+</html>";
             AddTextEntry(archive, $"OEBPS/{xhtmlRelPath}", pageXhtml);
         }
 
         // 5. OEBPS/nav.xhtml
-        string navXhtml = $"""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE html>
-            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">
-            <head>
-              <meta charset="UTF-8"/>
-              <title>目次</title>
-            </head>
-            <body>
-              <nav epub:type="toc" id="toc">
-                <h1>目次</h1>
-                <ol>
-            {navItems}    </ol>
-              </nav>
-            </body>
-            </html>
-            """;
+        string navXhtml =
+$@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<!DOCTYPE html>
+<html xmlns=""http://www.w3.org/1999/xhtml"" xmlns:epub=""http://www.idpf.org/2007/ops"" xml:lang=""ja"">
+<head>
+  <meta charset=""UTF-8""/>
+  <title>目次</title>
+</head>
+<body>
+  <nav epub:type=""toc"" id=""toc"">
+    <h1>目次</h1>
+    <ol>
+{navItems}    </ol>
+  </nav>
+</body>
+</html>";
         AddTextEntry(archive, "OEBPS/nav.xhtml", navXhtml);
 
         // 6. OEBPS/content.opf
@@ -209,29 +207,27 @@ public static class EpubBuilder
 
         string coverImgId = $"img_{pages[0].PageNumber:D4}";
 
-        string contentOpf = $"""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <package xmlns="http://www.idpf.org/opf" version="3.0" unique-identifier="pub-id" xml:lang="ja"
-                     prefix="rendition: http://www.idpf.org/vocab/rendition/#">
-              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                <dc:identifier id="pub-id">{bookUuid}</dc:identifier>
-                <dc:title id="pub-title">{EscapeXml(title)}</dc:title>
-                <meta refines="#pub-title" property="title-type">main</meta>
-                <dc:language>ja</dc:language>
-                <meta property="dcterms:modified">{modifiedDate}</meta>
-            {extraMeta}    <meta name="cover" content="{coverImgId}"/>
-                <meta property="rendition:layout">pre-paginated</meta>
-                <meta property="rendition:orientation">auto</meta>
-                <meta property="rendition:spread">landscape</meta>
-              </metadata>
-              <manifest>
-                <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-                <item id="css" href="style.css" media-type="text/css"/>
-            {manifestItems}  </manifest>
-              <spine page-progression-direction="{direction}">
-            {spineItems}  </spine>
-            </package>
-            """;
+        string contentOpf =
+$@"<?xml version=""1.0"" encoding=""UTF-8""?>
+<package xmlns=""http://www.idpf.org/2007/opf"" version=""3.0"" unique-identifier=""pub-id"" xml:lang=""ja"" prefix=""rendition: http://www.idpf.org/vocab/rendition/#"">
+  <metadata xmlns:dc=""http://purl.org/dc/elements/1.1/"">
+    <dc:identifier id=""pub-id"">{bookUuid}</dc:identifier>
+    <dc:title id=""pub-title"">{EscapeXml(title)}</dc:title>
+    <meta refines=""#pub-title"" property=""title-type"">main</meta>
+    <dc:language>ja</dc:language>
+    <meta property=""dcterms:modified"">{modifiedDate}</meta>
+{extraMeta}    <meta name=""cover"" content=""{coverImgId}""/>
+    <meta property=""rendition:layout"">pre-paginated</meta>
+    <meta property=""rendition:orientation"">auto</meta>
+    <meta property=""rendition:spread"">landscape</meta>
+  </metadata>
+  <manifest>
+    <item id=""nav"" href=""nav.xhtml"" media-type=""application/xhtml+xml"" properties=""nav""/>
+    <item id=""css"" href=""style.css"" media-type=""text/css""/>
+{manifestItems}  </manifest>
+  <spine page-progression-direction=""{direction}"">
+{spineItems}  </spine>
+</package>";
         AddTextEntry(archive, "OEBPS/content.opf", contentOpf);
     }
 
@@ -239,7 +235,7 @@ public static class EpubBuilder
     {
         var entry = archive.CreateEntry(entryPath, CompressionLevel.Optimal);
         using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false));
-        writer.Write(content.TrimStart());
+        writer.Write(content.Trim());
     }
 
     private static string EscapeXml(string text)
