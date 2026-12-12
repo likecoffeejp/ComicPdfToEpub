@@ -38,13 +38,10 @@ public static class EpubBuilder
         string modifiedDate = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
         string direction = isRtl ? "rtl" : "ltr";
 
-        int baseWidth = pages[0].Width;
-        int baseHeight = pages[0].Height;
-
         using var fileStream = new FileStream(outputPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
         using var archive = new ZipArchive(fileStream, ZipArchiveMode.Create);
 
-        // 1. mimetype (無圧縮・先頭エントリ必須)
+        // 1. mimetype (無圧縮・ZIP先頭エントリ必須)
         var mimeEntry = archive.CreateEntry("mimetype", CompressionLevel.NoCompression);
         using (var writer = new StreamWriter(mimeEntry.Open(), new UTF8Encoding(false)))
         {
@@ -92,6 +89,7 @@ public static class EpubBuilder
             string imgRelPath = $"images/{page.FileName}";
             string xhtmlRelPath = $"xhtml/page_{page.PageNumber:D4}.xhtml";
 
+            // JPEG画像は既に圧縮済みのため無圧縮格納
             var imgEntry = archive.CreateEntry($"OEBPS/{imgRelPath}", CompressionLevel.NoCompression);
             using (var imgStream = imgEntry.Open())
             {
@@ -102,6 +100,7 @@ public static class EpubBuilder
             manifestItems.AppendLine($"    <item id=\"{imgId}\" href=\"{imgRelPath}\" media-type=\"image/jpeg\"{propertiesAttr}/>");
             manifestItems.AppendLine($"    <item id=\"{xhtmlId}\" href=\"{xhtmlRelPath}\" media-type=\"application/xhtml+xml\" properties=\"svg\"/>");
 
+            // 見開きページ配置指定（表紙は単独中央、以降は綴じ方向に応じて左右配置）
             string spreadProp = "";
             if (i == 0)
             {
@@ -172,7 +171,7 @@ public static class EpubBuilder
             """;
         AddTextEntry(archive, "OEBPS/nav.xhtml", navXhtml);
 
-        // 6. OEBPS/content.opf (Google Play ブックス対応のシリーズメタデータを含む)
+        // 6. OEBPS/content.opf
         var extraMeta = new StringBuilder();
         if (!string.IsNullOrWhiteSpace(titleKana))
         {
@@ -192,20 +191,27 @@ public static class EpubBuilder
             extraMeta.AppendLine($"    <dc:publisher>{EscapeXml(publisher)}</dc:publisher>");
         }
 
-        // Google Play ブックス シリーズ登録用メタデータ
+        // シリーズ登録用メタデータ（ePub3標準 + Calibre/各種リーダー互換）
         if (!string.IsNullOrWhiteSpace(seriesName))
         {
-            extraMeta.AppendLine($"    <meta property=\"belongs-to-collection\" id=\"pub-series\">{EscapeXml(seriesName)}</meta>");
+            string escapedSeries = EscapeXml(seriesName);
+            extraMeta.AppendLine($"    <meta property=\"belongs-to-collection\" id=\"pub-series\">{escapedSeries}</meta>");
             extraMeta.AppendLine("    <meta refines=\"#pub-series\" property=\"collection-type\">series</meta>");
+            extraMeta.AppendLine($"    <meta name=\"calibre:series\" content=\"{escapedSeries}\"/>");
+
             if (!string.IsNullOrWhiteSpace(seriesPosition))
             {
-                extraMeta.AppendLine($"    <meta refines=\"#pub-series\" property=\"group-position\">{EscapeXml(seriesPosition)}</meta>");
+                string escapedPos = EscapeXml(seriesPosition);
+                extraMeta.AppendLine($"    <meta refines=\"#pub-series\" property=\"group-position\">{escapedPos}</meta>");
+                extraMeta.AppendLine($"    <meta name=\"calibre:series_index\" content=\"{escapedPos}\"/>");
             }
         }
 
+        string coverImgId = $"img_{pages[0].PageNumber:D4}";
+
         string contentOpf = $"""
             <?xml version="1.0" encoding="UTF-8"?>
-            <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="ja"
+            <package xmlns="http://www.idpf.org/opf" version="3.0" unique-identifier="pub-id" xml:lang="ja"
                      prefix="rendition: http://www.idpf.org/vocab/rendition/#">
               <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
                 <dc:identifier id="pub-id">{bookUuid}</dc:identifier>
@@ -213,7 +219,7 @@ public static class EpubBuilder
                 <meta refines="#pub-title" property="title-type">main</meta>
                 <dc:language>ja</dc:language>
                 <meta property="dcterms:modified">{modifiedDate}</meta>
-            {extraMeta}    <meta name="cover" content="img_0001"/>
+            {extraMeta}    <meta name="cover" content="{coverImgId}"/>
                 <meta property="rendition:layout">pre-paginated</meta>
                 <meta property="rendition:orientation">auto</meta>
                 <meta property="rendition:spread">landscape</meta>
