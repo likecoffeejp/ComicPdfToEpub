@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="自炊コミック PDF → 右綴じ ePub3 コンバーター" 
         Icon="app.ico"
-        Height="710" Width="830"
+        Height="745" Width="840"
         WindowStartupLocation="CenterScreen"
         Background="#1E1E2E" Foreground="#CDD6F4"
         Closing="Window_Closing">
@@ -11,7 +11,7 @@
     <Grid Margin="18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="115"/>
+            <RowDefinition Height="110"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -58,7 +58,7 @@
                 AllowDrop="True" DragEnter="DropZone_DragEnter" DragLeave="DropZone_DragLeave" Drop="DropZone_Drop">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock Text="📚 ここに自炊PDFファイルをドラッグ＆ドロップ" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center"/>
-                <TextBlock Text="ドロップ後に表紙プレビューを表示し、ファイル名を書籍名にセットします（複数ファイル対応）" 
+                <TextBlock Text="同一書名で始まる複数冊をドロップすると、Google Play ブックス用シリーズ名・巻数を自動設定します" 
                            FontSize="11.5" Foreground="#A6ADC8" HorizontalAlignment="Center" Margin="0,6,0,0"/>
             </StackPanel>
         </Border>
@@ -75,7 +75,7 @@
                 <!-- 書籍リスト（右横にePubファイルサイズを表示） -->
                 <DockPanel Grid.Column="0" Margin="0,0,12,0">
                     <TextBlock DockPanel.Dock="Top" Text="書籍リスト（右横: ePubサイズ）" FontSize="12" FontWeight="Bold" Foreground="#89B4FA" Margin="0,0,0,4"/>
-                    <ListBox x:Name="PdfQueueList" Height="185" Background="#181825" Foreground="#CDD6F4" 
+                    <ListBox x:Name="PdfQueueList" Height="215" Background="#181825" Foreground="#CDD6F4" 
                              BorderBrush="#45475A" HorizontalContentAlignment="Stretch"
                              SelectionChanged="PdfQueueList_SelectionChanged">
                         <ListBox.ItemTemplate>
@@ -98,15 +98,15 @@
 
                 <!-- 表紙サムネイル（ダブルクリックで既定の画像アプリを起動） -->
                 <Border Grid.Column="1" Background="#181825" BorderBrush="#45475A" BorderThickness="1" 
-                        Height="185" Margin="0,18,12,0" VerticalAlignment="Top"
+                        Height="215" Margin="0,18,12,0" VerticalAlignment="Top"
                         Cursor="Hand" ToolTip="ダブルクリックで画像を拡大表示"
                         MouseLeftButtonDown="CoverPreviewBorder_MouseLeftButtonDown">
                     <Image x:Name="CoverPreviewImage" Stretch="Uniform"/>
                 </Border>
 
-                <!-- 書籍名・読み仮名・著者名・出版社名 入力フォーム -->
+                <!-- 書籍名・シリーズ・読み仮名・著者名・出版社名 入力フォーム -->
                 <StackPanel Grid.Column="2" VerticalAlignment="Top">
-                    <TextBlock Text="書誌情報（入力した著者名・出版社名は連続作成時も保持されます）" 
+                    <TextBlock Text="書誌情報（同一シリーズ自動判定・著者/出版社は連続作成時も保持）" 
                                FontSize="12" FontWeight="Bold" Foreground="#89B4FA" Margin="0,0,0,8"/>
 
                     <Grid Margin="0,0,0,5">
@@ -117,6 +117,24 @@
                         <TextBlock Grid.Column="0" Text="書籍名:" VerticalAlignment="Center"/>
                         <TextBox x:Name="TitleInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
                                  BorderBrush="#45475A" Padding="5,2.5" TextChanged="MetadataInput_TextChanged"/>
+                    </Grid>
+
+                    <!-- シリーズ名 ＆ 巻数（Google Play ブックス用） -->
+                    <Grid Margin="0,0,0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="95"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="48"/>
+                            <ColumnDefinition Width="52"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="シリーズ名:" VerticalAlignment="Center" Foreground="#F9E2AF"/>
+                        <TextBox x:Name="SeriesNameInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
+                                 BorderBrush="#45475A" Padding="5,2.5" TextChanged="MetadataInput_TextChanged"
+                                 ToolTip="Google Play ブックスで同一シリーズとしてまとめるシリーズ名"/>
+                        <TextBlock Grid.Column="2" Text="巻数:" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,6,0" Foreground="#F9E2AF"/>
+                        <TextBox x:Name="SeriesPosInput" Grid.Column="3" Background="#181825" Foreground="#CDD6F4" 
+                                 BorderBrush="#45475A" Padding="5,2.5" TextAlignment="Right" TextChanged="MetadataInput_TextChanged"
+                                 ToolTip="シリーズ内の並び順（例: 1, 2, 3）"/>
                     </Grid>
 
                     <Grid Margin="0,0,0,5">

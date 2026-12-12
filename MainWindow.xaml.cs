@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -16,7 +17,7 @@ using SkiaSharp;
 
 namespace ComicPdfToEpub;
 
-public class PendingPdfItem : INotifyPropertyChanged
+public partial class PendingPdfItem : INotifyPropertyChanged
 {
     private string _epubSizeText = string.Empty;
     private bool _isConverted;
@@ -24,6 +25,8 @@ public class PendingPdfItem : INotifyPropertyChanged
     public string PdfPath { get; set; } = string.Empty;
     public string DisplayName => Path.GetFileName(PdfPath);
     public string Title { get; set; } = string.Empty;
+    public string SeriesName { get; set; } = string.Empty;
+    public string SeriesPosition { get; set; } = string.Empty;
     public string TitleKana { get; set; } = string.Empty;
     public string Author { get; set; } = string.Empty;
     public string AuthorKana { get; set; } = string.Empty;
@@ -100,14 +103,12 @@ public partial class MainWindow : Window
     {
         var assembly = Assembly.GetExecutingAssembly();
 
-        // <Version> または -p:Version で設定された InformationalVersion を優先取得
         string? infoVersion = assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
             .InformationalVersion;
 
         if (!string.IsNullOrWhiteSpace(infoVersion))
         {
-            // .NET SDK が自動付加する "+コミットハッシュ" 部分があれば除去
             int plusIndex = infoVersion.IndexOf('+');
             string cleanVersion = plusIndex >= 0 ? infoVersion[..plusIndex] : infoVersion;
             return cleanVersion.StartsWith('v') ? cleanVersion : $"v{cleanVersion}";
@@ -261,6 +262,7 @@ public partial class MainWindow : Window
 
         var pdfFiles = droppedFiles
             .Where(f => File.Exists(f) && Path.GetExtension(f).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
         if (pdfFiles.Count == 0)
@@ -280,8 +282,12 @@ public partial class MainWindow : Window
                 await LoadPdfAsync(pdfPath);
             }
 
+            // ドロップされた書籍リスト全体から同一シリーズ（同一書名＋巻数）を自動判定してセット
+            DetectSeriesForPendingItems();
+
             if (_pendingItems.Count > firstNewIndex)
             {
+                PdfQueueList.SelectedIndex = -1;
                 PdfQueueList.SelectedIndex = firstNewIndex;
             }
             else if (_pendingItems.Count > 0 && PdfQueueList.SelectedIndex < 0)
@@ -292,7 +298,7 @@ public partial class MainWindow : Window
             if (_pendingItems.Any(i => !i.IsConverted))
             {
                 CreateEpubButton.IsEnabled = true;
-                Log("書誌情報を確認・入力し、「ePub作成」ボタンを押してください。");
+                Log("書誌情報・シリーズ設定を確認し、「ePub作成」ボタンを押してください。");
             }
         }
         finally
@@ -300,6 +306,83 @@ public partial class MainWindow : Window
             SetBusyState(false);
         }
     }
+
+    /// <summary>
+    /// 同一書名で始まる本が2冊以上ある場合、シリーズ名と巻数（group-position）を自動設定する
+    /// </summary>
+    private void DetectSeriesForPendingItems()
+    {
+        var parsedList = _pendingItems
+            .Select(item => new
+            {
+                Item = item,
+                Parsed = ParseSeriesAndVolume(item.Title)
+            })
+            .ToList();
+
+        // 共通のベースシリーズ名でグループ化（2冊以上あるものをシリーズ認定）
+        var seriesGroups = parsedList
+            .Where(x => !string.IsNullOrWhiteSpace(x.Parsed.SeriesBase))
+            .GroupBy(x => x.Parsed.SeriesBase, StringComparer.CurrentCultureIgnoreCase)
+            .Where(g => g.Count() >= 2);
+
+        foreach (var group in seriesGroups)
+        {
+            string canonicalSeriesName = group.First().Parsed.SeriesBase;
+            int fallbackIndex = 1;
+
+            foreach (var entry in group)
+            {
+                if (string.IsNullOrWhiteSpace(entry.Item.SeriesName))
+                {
+                    entry.Item.SeriesName = canonicalSeriesName;
+                }
+                if (string.IsNullOrWhiteSpace(entry.Item.SeriesPosition))
+                {
+                    entry.Item.SeriesPosition = !string.IsNullOrWhiteSpace(entry.Parsed.VolumeNumber)
+                        ? entry.Parsed.VolumeNumber
+                        : fallbackIndex.ToString(CultureInfo.InvariantCulture);
+                }
+                fallbackIndex++;
+            }
+
+            Log($"シリーズ自動検出: 「{canonicalSeriesName}」（全{group.Count()}冊）をGoogle Play ブックス用シリーズに設定しました。");
+        }
+    }
+
+    /// <summary>
+    /// 書籍名からシリーズ名と巻数を抽出する
+    /// 例: "ワンピース 第01巻" -> ("ワンピース", "1")
+    ///     "鬼滅の刃 02" -> ("鬼滅の刃", "2")
+    ///     "進撃の巨人 Vol.3" -> ("進撃の巨人", "3")
+    /// </summary>
+    private static (string SeriesBase, string VolumeNumber) ParseSeriesAndVolume(string rawTitle)
+    {
+        if (string.IsNullOrWhiteSpace(rawTitle))
+            return (string.Empty, string.Empty);
+
+        // 全角数字を半角に正規化
+        string normalized = rawTitle.Normalize(System.Text.NormalizationForm.FormKC).Trim();
+
+        // パターン: 「シリーズ名 + 区切り + (第/Vol./#/No.) + 数字 + (巻/話/部)」
+        var match = SeriesVolumeRegex().Match(normalized);
+        if (match.Success)
+        {
+            string baseTitle = match.Groups["series"].Value.Trim(' ', ' ', '-', '_', '・', '：', ':');
+            string rawNum = match.Groups["num"].Value;
+
+            if (int.TryParse(rawNum, NumberStyles.Integer, CultureInfo.InvariantCulture, out int volInt))
+            {
+                return (baseTitle, volInt.ToString(CultureInfo.InvariantCulture));
+            }
+            return (baseTitle, rawNum);
+        }
+
+        return (normalized, string.Empty);
+    }
+
+    [GeneratedRegex(@"^(?<series>.+?)(?:[\s \-_・：:]*)(?:第|Vol\.?|VOL\.?|vol\.?|#|No\.?|NO\.?)?\s*(?<num>\d+(?:\.\d+)?)\s*(?:巻|話|部)?\s*(?:\([^)]*\)|\[[^\]]*\])?$")]
+    private static partial Regex SeriesVolumeRegex();
 
     private async Task LoadPdfAsync(string pdfPath)
     {
@@ -399,6 +482,8 @@ public partial class MainWindow : Window
 
         _isUpdatingUi = true;
         TitleInput.Text = item.Title;
+        SeriesNameInput.Text = item.SeriesName;
+        SeriesPosInput.Text = item.SeriesPosition;
         TitleKanaInput.Text = item.TitleKana;
 
         if (!string.IsNullOrWhiteSpace(item.Author))
@@ -439,6 +524,8 @@ public partial class MainWindow : Window
         if (_isUpdatingUi || PdfQueueList.SelectedItem is not PendingPdfItem item) return;
 
         item.Title = TitleInput.Text;
+        item.SeriesName = SeriesNameInput.Text;
+        item.SeriesPosition = SeriesPosInput.Text;
         item.TitleKana = TitleKanaInput.Text;
         item.Author = AuthorInput.Text;
         item.AuthorKana = AuthorKanaInput.Text;
@@ -461,6 +548,8 @@ public partial class MainWindow : Window
         _pendingItems.Clear();
         _isUpdatingUi = true;
         TitleInput.Text = string.Empty;
+        SeriesNameInput.Text = string.Empty;
+        SeriesPosInput.Text = string.Empty;
         TitleKanaInput.Text = string.Empty;
         AuthorInput.Text = string.Empty;
         AuthorKanaInput.Text = string.Empty;
@@ -564,7 +653,10 @@ public partial class MainWindow : Window
         string outputEpubPath = Path.Combine(outputDir, $"{safeFileName}.epub");
 
         string trimDesc = trimMargin ? $"余白カット有効(残し余白 {marginMm:0.##}mm)" : "余白カット無効";
-        Log($"ePub変換開始: 「{item.Title}」 [{trimDesc}] (著者: {(string.IsNullOrWhiteSpace(item.Author) ? "未設定" : item.Author)} / 出版社: {(string.IsNullOrWhiteSpace(item.Publisher) ? "未設定" : item.Publisher)})");
+        string seriesDesc = !string.IsNullOrWhiteSpace(item.SeriesName)
+            ? $" / シリーズ: {item.SeriesName} #{item.SeriesPosition}"
+            : "";
+        Log($"ePub変換開始: 「{item.Title}」 [{trimDesc}]{seriesDesc}");
 
         try
         {
@@ -656,7 +748,9 @@ public partial class MainWindow : Window
                     pagesData,
                     isRtl,
                     item.TitleKana.Trim(),
-                    item.AuthorKana.Trim());
+                    item.AuthorKana.Trim(),
+                    item.SeriesName.Trim(),
+                    item.SeriesPosition.Trim());
             });
 
             long fileSizeBytes = new FileInfo(outputEpubPath).Length;
