@@ -409,7 +409,7 @@ public partial class MainWindow : Window
 
             BitmapImage previewImage = ConvertToBitmapImage(coverBitmap);
 
-            // 著者名・出版社名は引き継がず、書籍ごとに個別設定できるよう空欄で追加
+            // 追加時は空欄で作成（最初の入力・フォーカス移動時に空欄の他書籍へ自動コピーされる）
             var item = new PendingPdfItem
             {
                 PdfPath = pdfPath,
@@ -493,7 +493,7 @@ public partial class MainWindow : Window
     {
         if (_isUpdatingUi || PdfQueueList.SelectedItem is not PendingPdfItem item) return;
 
-        // 選択中の書籍のみ更新（他の書籍へ波及させない）
+        // 選択中の書籍のみ更新
         item.Title = TitleInput.Text;
         item.SeriesName = SeriesNameInput.Text;
         item.SeriesPosition = SeriesPosInput.Text;
@@ -501,6 +501,34 @@ public partial class MainWindow : Window
         item.Author = AuthorInput.Text;
         item.AuthorKana = AuthorKanaInput.Text;
         item.Publisher = PublisherInput.Text;
+    }
+
+    /// <summary>
+    /// 著者名・著者名(カナ)・出版社名からフォーカスが外れた際に、
+    /// まだ空欄の他書籍（未変換）へ一括コピーする。
+    /// 既に入力済みの書籍は上書きしないため、後から個別に変更可能。
+    /// </summary>
+    private void SharedMetadata_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || PdfQueueList.SelectedItem is not PendingPdfItem item) return;
+
+        foreach (var other in _pendingItems)
+        {
+            if (ReferenceEquals(other, item) || other.IsConverted) continue;
+
+            if (ReferenceEquals(sender, AuthorInput) && string.IsNullOrWhiteSpace(other.Author) && !string.IsNullOrWhiteSpace(item.Author))
+            {
+                other.Author = item.Author;
+            }
+            else if (ReferenceEquals(sender, AuthorKanaInput) && string.IsNullOrWhiteSpace(other.AuthorKana) && !string.IsNullOrWhiteSpace(item.AuthorKana))
+            {
+                other.AuthorKana = item.AuthorKana;
+            }
+            else if (ReferenceEquals(sender, PublisherInput) && string.IsNullOrWhiteSpace(other.Publisher) && !string.IsNullOrWhiteSpace(item.Publisher))
+            {
+                other.Publisher = item.Publisher;
+            }
+        }
     }
 
     private void ClearQueueButton_Click(object sender, RoutedEventArgs e)

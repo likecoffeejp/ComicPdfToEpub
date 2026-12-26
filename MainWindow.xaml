@@ -58,7 +58,7 @@
                 AllowDrop="True" DragEnter="DropZone_DragEnter" DragLeave="DropZone_DragLeave" Drop="DropZone_Drop">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <TextBlock Text="📚 ここに自炊PDFファイルをドラッグ＆ドロップ" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center"/>
-                <TextBlock Text="同一書名で始まる複数冊をドロップすると、Google Play ブックス用シリーズ名・巻数を自動設定します" 
+                <TextBlock Text="同一書名で始まる複数冊をドロップすると、シリーズ名・巻数を自動設定します（01-02形式対応）" 
                            FontSize="11.5" Foreground="#A6ADC8" HorizontalAlignment="Center" Margin="0,6,0,0"/>
             </StackPanel>
         </Border>
@@ -106,7 +106,7 @@
 
                 <!-- 書籍名・シリーズ・読み仮名・著者名・出版社名 入力フォーム -->
                 <StackPanel Grid.Column="2" VerticalAlignment="Top">
-                    <TextBlock Text="書誌情報（同一シリーズ自動判定・著者/出版社は連続作成時も保持）" 
+                    <TextBlock Text="書誌情報（著者/出版社は初回入力時に未入力書籍へ自動コピー・後から個別変更可）" 
                                FontSize="12" FontWeight="Bold" Foreground="#89B4FA" Margin="0,0,0,8"/>
 
                     <Grid Margin="0,0,0,5">
@@ -119,7 +119,7 @@
                                  BorderBrush="#45475A" Padding="5,2.5" TextChanged="MetadataInput_TextChanged"/>
                     </Grid>
 
-                    <!-- シリーズ名 ＆ 巻数（Google Play ブックス用） -->
+                    <!-- シリーズ名 ＆ 巻数 -->
                     <Grid Margin="0,0,0,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="95"/>
@@ -130,11 +130,11 @@
                         <TextBlock Grid.Column="0" Text="シリーズ名:" VerticalAlignment="Center" Foreground="#F9E2AF"/>
                         <TextBox x:Name="SeriesNameInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
                                  BorderBrush="#45475A" Padding="5,2.5" TextChanged="MetadataInput_TextChanged"
-                                 ToolTip="Google Play ブックスで同一シリーズとしてまとめるシリーズ名"/>
+                                 ToolTip="Google Play ブックス / Calibre 互換のシリーズ名"/>
                         <TextBlock Grid.Column="2" Text="巻数:" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,6,0" Foreground="#F9E2AF"/>
                         <TextBox x:Name="SeriesPosInput" Grid.Column="3" Background="#181825" Foreground="#CDD6F4" 
                                  BorderBrush="#45475A" Padding="5,2.5" TextAlignment="Right" TextChanged="MetadataInput_TextChanged"
-                                 ToolTip="シリーズ内の並び順（例: 1, 2, 3）"/>
+                                 ToolTip="シリーズ内の並び順（例: 1, 2, 01-02）"/>
                     </Grid>
 
                     <Grid Margin="0,0,0,5">
@@ -154,7 +154,9 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="著者名:" VerticalAlignment="Center"/>
                         <TextBox x:Name="AuthorInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
-                                 BorderBrush="#45475A" Padding="5,2.5" TextChanged="MetadataInput_TextChanged"/>
+                                 BorderBrush="#45475A" Padding="5,2.5"
+                                 TextChanged="MetadataInput_TextChanged"
+                                 LostFocus="SharedMetadata_LostFocus"/>
                     </Grid>
 
                     <Grid Margin="0,0,0,5">
@@ -164,7 +166,9 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="著者名(カナ):" VerticalAlignment="Center" Foreground="#A6ADC8"/>
                         <TextBox x:Name="AuthorKanaInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
-                                 BorderBrush="#45475A" Padding="5,2.5" TextChanged="MetadataInput_TextChanged"/>
+                                 BorderBrush="#45475A" Padding="5,2.5"
+                                 TextChanged="MetadataInput_TextChanged"
+                                 LostFocus="SharedMetadata_LostFocus"/>
                     </Grid>
 
                     <Grid Margin="0,0,0,10">
@@ -174,7 +178,9 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="出版社名:" VerticalAlignment="Center"/>
                         <TextBox x:Name="PublisherInput" Grid.Column="1" Background="#181825" Foreground="#CDD6F4" 
-                                 BorderBrush="#45475A" Padding="5,2.5" TextChanged="MetadataInput_TextChanged"/>
+                                 BorderBrush="#45475A" Padding="5,2.5"
+                                 TextChanged="MetadataInput_TextChanged"
+                                 LostFocus="SharedMetadata_LostFocus"/>
                     </Grid>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
