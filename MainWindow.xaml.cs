@@ -409,18 +409,15 @@ public partial class MainWindow : Window
 
             BitmapImage previewImage = ConvertToBitmapImage(coverBitmap);
 
-            string retainedAuthor = AuthorInput.Text.Trim();
-            string retainedAuthorKana = AuthorKanaInput.Text.Trim();
-            string retainedPublisher = PublisherInput.Text.Trim();
-
+            // 著者名・出版社名は引き継がず、書籍ごとに個別設定できるよう空欄で追加
             var item = new PendingPdfItem
             {
                 PdfPath = pdfPath,
                 Title = defaultTitle,
                 TitleKana = string.Empty,
-                Author = retainedAuthor,
-                AuthorKana = retainedAuthorKana,
-                Publisher = retainedPublisher,
+                Author = string.Empty,
+                AuthorKana = string.Empty,
+                Publisher = string.Empty,
                 CoverPreview = previewImage
             };
 
@@ -479,41 +476,15 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 選択した書籍自身が保持している値をそのまま表示
         _isUpdatingUi = true;
         TitleInput.Text = item.Title;
         SeriesNameInput.Text = item.SeriesName;
         SeriesPosInput.Text = item.SeriesPosition;
         TitleKanaInput.Text = item.TitleKana;
-
-        if (!string.IsNullOrWhiteSpace(item.Author))
-        {
-            AuthorInput.Text = item.Author;
-            AuthorKanaInput.Text = item.AuthorKana;
-        }
-        else if (!string.IsNullOrWhiteSpace(AuthorInput.Text))
-        {
-            item.Author = AuthorInput.Text.Trim();
-            item.AuthorKana = AuthorKanaInput.Text.Trim();
-        }
-        else
-        {
-            AuthorInput.Text = string.Empty;
-            AuthorKanaInput.Text = string.Empty;
-        }
-
-        if (!string.IsNullOrWhiteSpace(item.Publisher))
-        {
-            PublisherInput.Text = item.Publisher;
-        }
-        else if (!string.IsNullOrWhiteSpace(PublisherInput.Text))
-        {
-            item.Publisher = PublisherInput.Text.Trim();
-        }
-        else
-        {
-            PublisherInput.Text = string.Empty;
-        }
-
+        AuthorInput.Text = item.Author;
+        AuthorKanaInput.Text = item.AuthorKana;
+        PublisherInput.Text = item.Publisher;
         CoverPreviewImage.Source = item.CoverPreview;
         _isUpdatingUi = false;
     }
@@ -522,6 +493,7 @@ public partial class MainWindow : Window
     {
         if (_isUpdatingUi || PdfQueueList.SelectedItem is not PendingPdfItem item) return;
 
+        // 選択中の書籍のみ更新（他の書籍へ波及させない）
         item.Title = TitleInput.Text;
         item.SeriesName = SeriesNameInput.Text;
         item.SeriesPosition = SeriesPosInput.Text;
@@ -529,15 +501,6 @@ public partial class MainWindow : Window
         item.Author = AuthorInput.Text;
         item.AuthorKana = AuthorKanaInput.Text;
         item.Publisher = PublisherInput.Text;
-
-        foreach (var other in _pendingItems)
-        {
-            if (ReferenceEquals(other, item) || other.IsConverted) continue;
-
-            other.Author = item.Author;
-            other.AuthorKana = item.AuthorKana;
-            other.Publisher = item.Publisher;
-        }
     }
 
     private void ClearQueueButton_Click(object sender, RoutedEventArgs e)
@@ -598,32 +561,14 @@ public partial class MainWindow : Window
 
         int successCount = 0;
 
-        string lastAuthor = AuthorInput.Text.Trim();
-        string lastAuthorKana = AuthorKanaInput.Text.Trim();
-        string lastPublisher = PublisherInput.Text.Trim();
-
         try
         {
             foreach (var item in itemsToConvert)
             {
-                if (string.IsNullOrWhiteSpace(item.Author) && !string.IsNullOrWhiteSpace(lastAuthor))
-                {
-                    item.Author = lastAuthor;
-                    item.AuthorKana = lastAuthorKana;
-                }
-                if (string.IsNullOrWhiteSpace(item.Publisher) && !string.IsNullOrWhiteSpace(lastPublisher))
-                {
-                    item.Publisher = lastPublisher;
-                }
-
                 long? createdBytes = await ConvertSinglePdfToEpubAsync(item, isRtl, dpi, trimMargin, marginRatio, marginMm, insertBlankPage2);
                 if (createdBytes.HasValue)
                 {
                     successCount++;
-                    lastAuthor = item.Author;
-                    lastAuthorKana = item.AuthorKana;
-                    lastPublisher = item.Publisher;
-
                     double sizeMb = createdBytes.Value / (1024.0 * 1024.0);
                     item.EpubSizeText = $"{sizeMb:0.00} MB";
                     item.IsConverted = true;
@@ -631,12 +576,6 @@ public partial class MainWindow : Window
             }
 
             Log($"変換処理終了: {successCount} / {itemsToConvert.Count} 件成功");
-
-            _isUpdatingUi = true;
-            AuthorInput.Text = lastAuthor;
-            AuthorKanaInput.Text = lastAuthorKana;
-            PublisherInput.Text = lastPublisher;
-            _isUpdatingUi = false;
         }
         finally
         {
