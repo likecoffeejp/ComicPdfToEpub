@@ -320,7 +320,6 @@ public partial class MainWindow : Window
             })
             .ToList();
 
-        // 共通のベースシリーズ名でグループ化（2冊以上あるものをシリーズ認定）
         var seriesGroups = parsedList
             .Where(x => !string.IsNullOrWhiteSpace(x.Parsed.SeriesBase))
             .GroupBy(x => x.Parsed.SeriesBase, StringComparer.CurrentCultureIgnoreCase)
@@ -346,31 +345,31 @@ public partial class MainWindow : Window
                 fallbackIndex++;
             }
 
-            Log($"シリーズ自動検出: 「{canonicalSeriesName}」（全{group.Count()}冊）をGoogle Play ブックス用シリーズに設定しました。");
+            Log($"シリーズ自動検出: 「{canonicalSeriesName}」（全{group.Count()}冊）をシリーズに設定しました。");
         }
     }
 
     /// <summary>
     /// 書籍名からシリーズ名と巻数を抽出する
     /// 例: "ワンピース 第01巻" -> ("ワンピース", "1")
-    ///     "鬼滅の刃 02" -> ("鬼滅の刃", "2")
-    ///     "進撃の巨人 Vol.3" -> ("進撃の巨人", "3")
+    ///     "ワンピース 01-02"  -> ("ワンピース", "01-02")
+    ///     "進撃の巨人 Vol.01-02巻" -> ("進撃の巨人", "01-02")
     /// </summary>
     private static (string SeriesBase, string VolumeNumber) ParseSeriesAndVolume(string rawTitle)
     {
         if (string.IsNullOrWhiteSpace(rawTitle))
             return (string.Empty, string.Empty);
 
-        // 全角数字を半角に正規化
+        // 全角数字・全角ハイフン（－）などを半角に正規化
         string normalized = rawTitle.Normalize(System.Text.NormalizationForm.FormKC).Trim();
 
-        // パターン: 「シリーズ名 + 区切り + (第/Vol./#/No.) + 数字 + (巻/話/部)」
         var match = SeriesVolumeRegex().Match(normalized);
         if (match.Success)
         {
             string baseTitle = match.Groups["series"].Value.Trim(' ', ' ', '-', '_', '・', '：', ':');
             string rawNum = match.Groups["num"].Value;
 
+            // "01-02" のようなハイフン付き形式は int.TryParse が false になるため、そのまま返す
             if (int.TryParse(rawNum, NumberStyles.Integer, CultureInfo.InvariantCulture, out int volInt))
             {
                 return (baseTitle, volInt.ToString(CultureInfo.InvariantCulture));
@@ -381,7 +380,7 @@ public partial class MainWindow : Window
         return (normalized, string.Empty);
     }
 
-    [GeneratedRegex(@"^(?<series>.+?)(?:[\s \-_・：:]*)(?:第|Vol\.?|VOL\.?|vol\.?|#|No\.?|NO\.?)?\s*(?<num>\d+(?:\.\d+)?)\s*(?:巻|話|部)?\s*(?:\([^)]*\)|\[[^\]]*\])?$")]
+    [GeneratedRegex(@"^(?<series>.+?)(?:[\s \-_・：:]*)(?:第|Vol\.?|VOL\.?|vol\.?|#|No\.?|NO\.?)?\s*(?<num>\d+(?:-\d+|\.\d+)?)\s*(?:巻|話|部)?\s*(?:\([^)]*\)|\[[^\]]*\])?$")]
     private static partial Regex SeriesVolumeRegex();
 
     private async Task LoadPdfAsync(string pdfPath)
@@ -652,6 +651,10 @@ public partial class MainWindow : Window
         string safeFileName = SanitizeFileName(item.Title);
         string outputEpubPath = Path.Combine(outputDir, $"{safeFileName}.epub");
 
+        // XMLやCSS等のオーバーヘッドを考慮し、目標上限を96MB（100MB未満）に設定
+        const long maxEpubImageBytes = 96L * 1024 * 1024;
+        const int jpegQuality = 88;
+
         string trimDesc = trimMargin ? $"余白カット有効(残し余白 {marginMm:0.##}mm)" : "余白カット無効";
         string seriesDesc = !string.IsNullOrWhiteSpace(item.SeriesName)
             ? $" / シリーズ: {item.SeriesName} #{item.SeriesPosition}"
@@ -677,7 +680,9 @@ public partial class MainWindow : Window
                 int capacity = insertBlankPage2 ? pageCount + 1 : pageCount;
                 var pagesData = new List<EpubPageData>(capacity);
                 int nextPageNumber = 1;
+                long totalImageBytes = 0;
 
+                // 1. まずは元の画像サイズ（指定DPI）のまま全ページを変換
                 for (int i = 0; i < pageCount; i++)
                 {
                     try
@@ -690,19 +695,22 @@ public partial class MainWindow : Window
                             : rawBitmap.Copy();
 
                         using SKImage image = SKImage.FromBitmap(processedBitmap);
-                        using SKData encoded = image.Encode(SKEncodedImageFormat.Jpeg, 88)
+                        using SKData encoded = image.Encode(SKEncodedImageFormat.Jpeg, jpegQuality)
                             ?? throw new InvalidOperationException($"{i + 1}ページ目のJPEG圧縮に失敗しました。");
 
+                        byte[] imgBytes = encoded.ToArray();
                         int pageNum = nextPageNumber++;
                         pagesData.Add(new EpubPageData
                         {
                             PageNumber = pageNum,
                             FileName = $"page_{pageNum:D4}.jpg",
-                            ImageBytes = encoded.ToArray(),
+                            ImageBytes = imgBytes,
                             Width = processedBitmap.Width,
                             Height = processedBitmap.Height
                         });
+                        totalImageBytes += imgBytes.Length;
 
+                        // 2ページ目の白紙画像（表紙と同サイズ）を追加
                         if (i == 0 && insertBlankPage2)
                         {
                             int coverWidth = processedBitmap.Width;
@@ -718,6 +726,7 @@ public partial class MainWindow : Window
                                 Width = coverWidth,
                                 Height = coverHeight
                             });
+                            totalImageBytes += blankJpegBytes.Length;
 
                             Log($"  2ページ目に表紙と同サイズ ({coverWidth}x{coverHeight}) の白紙イメージを追加しました。");
                         }
@@ -738,6 +747,33 @@ public partial class MainWindow : Window
                     {
                         Log($"  ページ処理中... {current} / {pageCount}");
                     }
+                }
+
+                // 2. 合計サイズが100MB上限（安全値96MB）を超えそうな場合のみ、収まるように自動縮小
+                int resizeAttempt = 0;
+                while (totalImageBytes > maxEpubImageBytes && resizeAttempt < 3)
+                {
+                    resizeAttempt++;
+                    double currentMb = totalImageBytes / (1024.0 * 1024.0);
+                    double scale = Math.Sqrt((double)maxEpubImageBytes / totalImageBytes) * 0.95;
+                    Log($"  [自動リサイズ] 画像合計 {currentMb:0.0} MB が上限を超えるため、全ページを {scale * 100:0.0}% に縮小します（試行 {resizeAttempt} 回目）...");
+
+                    long newTotalBytes = 0;
+                    for (int p = 0; p < pagesData.Count; p++)
+                    {
+                        var page = pagesData[p];
+                        int newWidth = Math.Max(100, (int)Math.Round(page.Width * scale));
+                        int newHeight = Math.Max(100, (int)Math.Round(page.Height * scale));
+
+                        byte[] resizedBytes = ResizeJpeg(page.ImageBytes, newWidth, newHeight, jpegQuality);
+                        page.ImageBytes = resizedBytes;
+                        page.Width = newWidth;
+                        page.Height = newHeight;
+                        newTotalBytes += resizedBytes.Length;
+                    }
+
+                    totalImageBytes = newTotalBytes;
+                    Log($"  [自動リサイズ完了] 縮小後の画像合計: {totalImageBytes / (1024.0 * 1024.0):0.0} MB");
                 }
 
                 EpubBuilder.BuildFixedLayoutEpub(
@@ -770,6 +806,31 @@ public partial class MainWindow : Window
             MessageBox.Show($"「{item.DisplayName}」の変換中にエラーが発生しました:\n{ex.Message}", "変換エラー", MessageBoxButton.OK, MessageBoxImage.Error);
             return null;
         }
+    }
+
+    /// <summary>
+    /// JPEGバイト配列を指定サイズに高品質縮小して再エンコードする（SkiaSharp v3警告非発生版）
+    /// </summary>
+    private static byte[] ResizeJpeg(byte[] jpegBytes, int newWidth, int newHeight, int quality)
+    {
+        using var sourceBitmap = SKBitmap.Decode(jpegBytes)
+            ?? throw new InvalidOperationException("リサイズ元画像のデコードに失敗しました。");
+
+        using var resizedBitmap = new SKBitmap(newWidth, newHeight, sourceBitmap.ColorType, sourceBitmap.AlphaType);
+        using (var canvas = new SKCanvas(resizedBitmap))
+        {
+            canvas.Clear(SKColors.White);
+            using var sourceImage = SKImage.FromBitmap(sourceBitmap);
+            var srcRect = new SKRect(0, 0, sourceBitmap.Width, sourceBitmap.Height);
+            var destRect = new SKRect(0, 0, newWidth, newHeight);
+            canvas.DrawImage(sourceImage, srcRect, destRect, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        }
+
+        using var outputImage = SKImage.FromBitmap(resizedBitmap);
+        using var encoded = outputImage.Encode(SKEncodedImageFormat.Jpeg, quality)
+            ?? throw new InvalidOperationException("リサイズ後のJPEGエンコードに失敗しました。");
+
+        return encoded.ToArray();
     }
 
     private static byte[] CreateBlankWhiteJpeg(int width, int height)
