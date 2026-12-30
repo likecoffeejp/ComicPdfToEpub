@@ -35,9 +35,3 @@ ePub3（右綴じ／左綴じ対応）に変換するWindows用デスクトッ�
 ■ 免責事項
 本ソフトウェアの使用によって生じたデータの損失や不具合等について、
 開発者は一切の責任を負いません。必ず元PDFのバックアップを取った上でご使用ください。
-
-<!-- 全リリースの合計ダウンロード数 -->
-![GitHub all releases](https://img.shields.io/github/downloads/likecoffeejp/ComicPdfToEpub/total)
-<!-- 最新リリースのダウンロード数 -->
-![GitHub release (latest by date)](https://img.shields.io/github/downloads/likecoffeejp/ComicPdfToEpub/latest/total)
-
