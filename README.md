@@ -3,10 +3,6 @@
 <!-- 最新リリースのダウンロード数 -->
 ![GitHub release (latest by date)](https://img.shields.io/github/downloads/likecoffeejp/ComicPdfToEpub/latest/total)
 
-======================================================================
-自炊コミック PDF → 右綴じ ePub3 コンバーター (ComicPdfToEpub)
-======================================================================
-
 ■ 概要
 自炊スキャンしたPDFファイルを、電子書籍リーダー向けの固定レイアウト
 ePub3（右綴じ／左綴じ対応）に変換するWindows用デスクトップアプリです。
